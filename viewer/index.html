@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>para.ble · test range</title>
+<!-- Brand tokens: SYS-2026_CONTENT_SYSTEM/06_Code/tokens/brands/paralia.json
+     Loaded via submodule at 06_Code/content-system. Run `git submodule update --remote` to pull updates. -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="../../../content-system/06_Code/tokens/brands/compiled/paralia.css">
+<link rel="stylesheet" href="../../../content-system/06_Code/tokens/brands/compiled/paralia-components.css">
+<link rel="stylesheet" href="../../../content-system/06_Code/components/components.css">
+<link rel="stylesheet" href="../../../content-system/06_Code/components/app-chrome.css">
+<script type="module" src="../../../content-system/06_Code/components/app-header.js"></script>
+<script type="module" src="../../../content-system/06_Code/components/theme-toggle.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); }
+  body {
+    font-family: var(--font-mono);
+    display: grid;
+    grid-template-columns: 312px 1fr;
+    grid-template-rows: 1fr;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ---------- Left rail ---------- */
+  aside {
+    background: var(--color-panel);
+    border-right: 1px solid var(--color-rule);
+    padding: 22px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    overflow-y: auto;
+  }
+  body.light aside { border-top: 3px solid var(--color-accent); }
+
+  .footnote {
+    margin-top: auto;
+    font-size: 10px;
+    color: var(--color-ink-faint);
+    line-height: 1.5;
+  }
+
+  /* ---------- Main panel ---------- */
+  main {
+    position: relative;   /* required: theme-toggle positions absolute against this */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-rule);
+  }
+  .coming-soon {
+    text-align: center;
+    color: var(--color-ink-faint);
+    font-size: 13px;
+    letter-spacing: .06em;
+  }
+  .coming-soon .big {
+    display: block;
+    font-family: var(--font-display-2);
+    font-size: 22px;
+    letter-spacing: .1em;
+    color: var(--color-muted);
+    margin-bottom: 10px;
+  }
+</style>
+</head>
+<body>
+  <aside>
+    <app-header app-title="para.ble" app-subtitle="test range" logo-src="public/Parable_Icon.svg"></app-header>
+
+    <div class="footnote">
+      Parable is a synthetic prosthetic scan data generator for the Paralia suite. Planned tool — coming soon.
+    </div>
+  </aside>
+
+  <main>
+    <div class="coming-soon">
+      <span class="big">coming soon</span>
+      synthetic scan data generation is not yet implemented
+    </div>
+    <theme-toggle></theme-toggle>
+  </main>
+</body>
+</html>
