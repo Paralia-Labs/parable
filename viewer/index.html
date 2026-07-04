@@ -491,7 +491,7 @@ const isLightTheme = () => themeToggleEl.theme === "light";
 
 async function loadData() {
   const [manifestText, metaJson] = await Promise.all([
-    fetch("/data/manifest.csv").then(r => r.text()),
+    fetch("/data/manifest.csv").then(r => { if (!r.ok) throw new Error("no manifest.csv"); return r.text(); }),
     fetch("/data/run_meta.json").then(r => r.ok ? r.json() : { paradigm_mode: null }).catch(() => ({ paradigm_mode: null })),
   ]);
   runMeta = metaJson;
@@ -1000,8 +1000,37 @@ document.getElementById("sort-select").addEventListener("change", e => {
    Init
    ========================================================================== */
 
-await loadData();
-applyHash();
+function renderNoDataAvailable() {
+  // No /data/manifest.csv reachable — expected when this page is opened from
+  // somewhere other than parable's own local devserver (e.g. the hosted
+  // marketing site's /apps/parable embed), since this viewer only ever reads
+  // a local `parable run` output and there's no hosted proxy for that data.
+  for (const v of ["overview", "grid", "detail"]) {
+    document.getElementById(`view-${v}`).hidden = true;
+    document.getElementById(`controls-${v}`).hidden = true;
+  }
+  const main = document.querySelector("main");
+  const note = document.createElement("div");
+  note.className = "view";
+  note.innerHTML = `
+    <div class="cs-card" style="max-width:520px;">
+      <h2 style="margin-top:0;font-family:var(--font-display-2);font-size:16px;">No local run data available</h2>
+      <p style="color:var(--color-muted);font-size:13px;line-height:1.6;">
+        This viewer reads the output of a local <code>parable run</code> — it has no data to
+        show when opened from here. Install parable and run it locally:
+      </p>
+      <pre style="font-size:12px;color:var(--color-text);background:var(--color-panel-2);padding:12px;border-radius:var(--radius-sm);overflow-x:auto;">parable run --config examples/basic_run.yaml
+parable viewer --run runs/dev_run</pre>
+    </div>`;
+  main.appendChild(note);
+}
+
+try {
+  await loadData();
+  applyHash();
+} catch (e) {
+  renderNoDataAvailable();
+}
 </script>
 </body>
 </html>
