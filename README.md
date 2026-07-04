@@ -58,7 +58,8 @@ parable/
   pyproject.toml
   requirements.txt           # pip deps for the hosted API's Docker image (mirrors paradigm's own)
   Dockerfile                 # hosted API, deployed as its own Railway service (see io/api.py's docstring)
-  railway.toml
+                              #   NOTE: railway.toml for this service lives one level up, at
+                              #   06_Code/paralia/railway.toml, not here — see that file's own comment
   README.md
   examples/
     basic_run.yaml
@@ -173,7 +174,7 @@ If a single case raises unexpectedly, `cli.py` catches it and records a `failure
 
 The Website's `/apps/parable` embed talks to a parable Railway service exactly the way it already talks to paradigm's — see `parable/parable/io/api.py`'s module docstring for the full reasoning (a separate service, not merged into paradigm's, so a long generation never blocks paradigm's live viewer). All the code for this is in place; standing it up needs a few account-level steps only you can do:
 
-1. **Add a new Railway service** in the same Railway project paradigm's service already lives in, pointed at this repo, Dockerfile builder. **Root Directory: `06_Code/paralia`** (the parent of both `parable/` and `paradigm/` — not `06_Code/paralia/parable`), **Dockerfile Path: `parable/Dockerfile`**. The wider root directory is required: `parable/Dockerfile` installs `paradigm` by `COPY`ing its source from the build context (see the Dockerfile's own comment) rather than a second `pip install git+https://...` clone of this repo, which fails — `kotegc/Paralia` is private, and that second clone has no credentials of its own inside the build (Railway's own GitHub integration already checked the repo out once, with proper auth; reuse that instead of re-fetching).
+1. **Add a new Railway service** in the same Railway project paradigm's service already lives in, pointed at this repo, Dockerfile builder. **Root Directory: `06_Code/paralia`** (the parent of both `parable/` and `paradigm/` — not `06_Code/paralia/parable`), **Dockerfile Path: `parable/Dockerfile`**. The wider root directory is required: `parable/Dockerfile` installs `paradigm` by `COPY`ing its source from the build context (see the Dockerfile's own comment) rather than a second `pip install git+https://...` clone of this repo, which fails — `kotegc/Paralia` is private, and that second clone has no credentials of its own inside the build (Railway's own GitHub integration already checked the repo out once, with proper auth; reuse that instead of re-fetching). **Railway auto-discovers `06_Code/paralia/railway.toml`** (note: *not* inside `parable/` — it has to sit at whatever Root Directory is set to) for the Dockerfile-builder/healthcheck settings; if Root Directory is ever changed again, that file needs to move with it, or Railway silently falls back to its own auto-detect builder ("railpack") and fails on a directory holding several unrelated projects.
 2. **Set its environment variables** — reuse the project's existing shared `API_INTERNAL_SECRET` variable (Railway lets you share one variable across multiple services in a project, rather than retyping it) and `ALLOWED_ORIGINS` (same value as paradigm's service, e.g. `https://www.paralia.io`). Optionally set `PARABLE_RUNS_DIR` if the container's default temp directory isn't suitable.
 3. **Deploy it**, then copy its public URL (e.g. `https://parable-api-production.up.railway.app`).
 4. **On the Website (Vercel) side**, add one new environment variable: `PARABLE_API_URL` set to that URL — see `Website/.env.example` for the exact name and a one-line description of each var it depends on.
