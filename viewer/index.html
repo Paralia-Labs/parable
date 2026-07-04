@@ -32,13 +32,14 @@
     font-family: var(--font-mono);
     display: grid;
     grid-template-columns: 320px 1fr;
-    grid-template-rows: 1fr;
+    grid-template-rows: auto 1fr;
     height: 100vh;
     overflow: hidden;
   }
 
   /* ---------- Left rail: controls ---------- */
   aside {
+    grid-row: 1 / 3;
     background: var(--color-panel);
     border-right: 1px solid var(--color-rule);
     padding: 22px 20px;
@@ -66,14 +67,81 @@
     line-height: 1.5;
   }
 
+  /* ---------- Run tab bar ---------- */
+  .tab-bar {
+    grid-column: 2; grid-row: 1;
+    display: flex; align-items: flex-end; gap: 2px;
+    padding: 10px 16px 0;
+    overflow-x: auto;
+    background: var(--color-panel);
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .tab {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 12px;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    border: 1px solid var(--color-rule); border-bottom: none;
+    background: var(--color-panel-2); color: var(--color-ink-faint);
+    font-size: 11px; cursor: pointer; white-space: nowrap;
+    font-family: var(--font-mono);
+    transition: color .12s, background .12s;
+  }
+  .tab:hover:not(.active) { color: var(--color-muted); background: var(--color-panel); }
+  .tab.active {
+    background: var(--color-bg); color: var(--color-text);
+    position: relative; margin-bottom: -1px; z-index: 2;
+  }
+  .tab-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--color-muted); }
+  .tab-dot--queued, .tab-dot--running { background: var(--color-accent); animation: pulse 1.2s ease-in-out infinite; }
+  .tab-dot--done { background: var(--color-ok); }
+  .tab-dot--failed { background: var(--color-fail); }
+  .tab-dot--canceled { background: var(--color-warn); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  .tab-close {
+    border: none; background: none; color: inherit; opacity: .6; cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 0 0 0 2px;
+  }
+  .tab-close:hover { opacity: 1; color: var(--color-fail); }
+  .tab-add {
+    padding: 7px 14px; font-size: 14px; font-weight: 600;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    border: 1px solid var(--color-rule); border-bottom: none;
+    background: var(--color-panel-2); color: var(--color-ink-faint);
+    cursor: pointer;
+  }
+  .tab-add:hover, .tab-add.active { color: var(--color-accent); background: var(--color-panel); }
+
   /* ---------- Main panel: visuals ---------- */
   main {
+    grid-column: 2; grid-row: 2;
     position: relative;   /* required: theme-toggle positions absolute against this */
     overflow-y: auto;
     padding: 24px;
   }
   .view { display: flex; flex-direction: column; gap: 20px; }
   .view[hidden] { display: none; }
+
+  /* ---- Empty state ---- */
+  .empty-state { display: flex; align-items: center; justify-content: center; height: 100%; }
+
+  /* ---- Status banner (canceled/failed/error tabs, shown above any view) ---- */
+  .status-banner {
+    padding: 10px 14px; border-radius: var(--radius-sm); font-size: 12px;
+    border: 1px solid var(--color-rule);
+  }
+  .status-banner--canceled { border-color: var(--color-warn); color: var(--color-warn); }
+  .status-banner--failed, .status-banner--error { border-color: var(--color-fail); color: var(--color-fail); }
+
+  /* ---- Generating progress ---- */
+  .progress-panel { max-width: 420px; margin: 40px auto; text-align: center; }
+  .progress-track { width: 100%; height: 6px; border-radius: 3px; background: var(--color-panel-2); overflow: hidden; margin: 14px 0; }
+  .progress-fill { height: 100%; background: var(--color-accent); transition: width .2s; }
+  .progress-caption { font-size: 12px; color: var(--color-muted); }
+
+  /* ---- Generate form ---- */
+  .generate-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
+  .generate-form .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .generate-form .perturb-row { display: flex; align-items: center; gap: 10px; }
 
   /* ---- Overview ---- */
   .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
@@ -135,8 +203,24 @@
   <aside>
     <app-header app-title="para.ble" app-subtitle="test range" logo-src="public/Parable_Icon.svg"></app-header>
 
+    <!-- Empty-state controls -->
+    <div class="rail-section" id="controls-empty">
+      <div class="rail-note">No runs open yet.</div>
+      <button class="cs-btn cs-btn--primary" id="btn-new-run-empty">+ Generate a run</button>
+    </div>
+
+    <!-- Generate-form controls -->
+    <div class="rail-section" id="controls-generate" hidden>
+      <div class="rail-note">Configure a dataset and generate it — runs in the background, switch tabs freely while it works.</div>
+    </div>
+
+    <!-- Progress controls (a run currently queued/running) -->
+    <div class="rail-section" id="controls-progress" hidden>
+      <div class="rail-note">This run is generating in the background — switch to another tab freely while it works.</div>
+    </div>
+
     <!-- Overview controls -->
-    <div class="rail-section" id="controls-overview">
+    <div class="rail-section" id="controls-overview" hidden>
       <div class="rail-note">
         Batch health for this run. Adjust pass/near-threshold cutoffs from the case grid.
       </div>
@@ -203,14 +287,91 @@
 
     <div class="footnote">
       Parable is a synthetic prosthetic scan data generator and evaluation harness for paradigm.
-      This viewer reviews a completed run — regenerate with <code>parable run --config &lt;path&gt;</code>,
-      then reopen with <code>parable viewer</code>.
+      Generate a run from the browser, or via <code>parable run --config &lt;path&gt;</code> and reopen with
+      <code>parable viewer</code>.
     </div>
   </aside>
 
+  <div class="tab-bar" id="run-tab-bar"></div>
+
   <main>
+    <!-- ============ Empty state (no runs open) ============ -->
+    <div class="view empty-state" id="view-empty" hidden>
+      <div class="cs-card" style="max-width:420px;text-align:center;">
+        <h2 style="margin-top:0;font-family:var(--font-display-2);font-size:16px;">No runs open</h2>
+        <p style="color:var(--color-muted);font-size:13px;">Click "+ Generate a run" to configure and start a new dataset.</p>
+      </div>
+    </div>
+
+    <!-- ============ Generate form ============ -->
+    <div class="view" id="view-generate" hidden>
+      <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Generate a new run</h2>
+      <form class="generate-form" id="generate-form">
+        <label class="cs-input-group">
+          <span class="cs-input-label">Run name (optional)</span>
+          <input class="cs-input" type="text" name="run_id" placeholder="auto-generated if blank">
+        </label>
+        <div class="two-col">
+          <label class="cs-input-group">
+            <span class="cs-input-label">Number of cases</span>
+            <input class="cs-input" type="number" name="num_cases" value="10" min="1" max="1000">
+          </label>
+          <label class="cs-input-group">
+            <span class="cs-input-label">Base seed</span>
+            <input class="cs-input" type="number" name="base_seed" value="12345">
+          </label>
+        </div>
+
+        <div class="rail-heading">Rotation perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="rotation_enabled" data-on>enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max degrees</span>
+            <input class="cs-input" type="number" name="rotation_max_degrees" value="30" step="0.5">
+          </label>
+        </div>
+
+        <div class="rail-heading">Translation perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="translation_enabled" data-on>enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max abs (mm)</span>
+            <input class="cs-input" type="number" name="translation_max_abs_mm" value="100" step="1">
+          </label>
+        </div>
+
+        <div class="rail-heading">Paradigm mode</div>
+        <label class="cs-input-group">
+          <select class="cs-select" name="paradigm_mode">
+            <option value="stub" selected>stub — fake result, tests the harness only</option>
+            <option value="api">api — the real algorithm, needs pysdf, much slower</option>
+          </select>
+        </label>
+
+        <div class="chip-row">
+          <chip-toggle data-key="save_bone_mesh">save bone mesh</chip-toggle>
+          <chip-toggle data-key="save_intermediates" data-on>save paradigm intermediates</chip-toggle>
+        </div>
+
+        <button class="cs-btn cs-btn--primary" type="submit">Generate</button>
+        <div class="status-banner status-banner--failed" id="generate-error" hidden></div>
+      </form>
+    </div>
+
+    <!-- ============ Generating progress (dedicated view — never overwritten
+         by the real overview/grid/detail views once the run finishes) ============ -->
+    <div class="view" id="view-progress" hidden>
+      <div class="progress-panel">
+        <div class="rail-heading" id="progress-heading"></div>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-caption" id="progress-caption"></div>
+        <button class="cs-btn cs-btn--secondary" id="btn-cancel-generation" style="margin-top:14px;">Cancel</button>
+      </div>
+    </div>
+
     <!-- ============ Run overview ============ -->
-    <div class="view" id="view-overview">
+    <div class="view" id="view-overview" hidden>
+      <div id="overview-status-banner"></div>
       <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Run overview</h2>
       <div class="stat-grid" id="overview-stats"></div>
       <div>
@@ -231,12 +392,14 @@
 
     <!-- ============ Case grid ============ -->
     <div class="view" id="view-grid" hidden>
+      <div id="grid-status-banner"></div>
       <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Case grid</h2>
       <div class="cs-variant-grid" id="case-grid"></div>
     </div>
 
     <!-- ============ Case detail ============ -->
     <div class="view" id="view-detail" hidden>
+      <div id="detail-status-banner"></div>
       <div class="detail-header">
         <h2 id="detail-case-id"></h2>
         <span id="detail-status-badge"></span>
@@ -257,6 +420,77 @@
 <script type="module">
 import * as THREE from "three";
 import { STLLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/STLLoader.js";
+
+/* ==========================================================================
+   Backend client — isolates "local devserver" vs "hosted (proxied through
+   the Website)" so the rest of the app never has to care which one it's
+   talking to. window.__PARABLE_HOSTED__ is injected by wireViewerRoute.ts
+   when this page is served from the hosted embed; absent/false locally.
+   ========================================================================== */
+
+function createBackendClient() {
+  const hosted = !!window.__PARABLE_HOSTED__;
+  const base = hosted ? "/api/parable" : "/api";
+
+  async function fetchJson(url, opts) {
+    const r = await fetch(url, opts);
+    if (!r.ok) {
+      let msg = `${r.status}`;
+      try { const body = await r.json(); if (body.error) msg = body.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    return r.json();
+  }
+
+  return {
+    hosted,
+    dataUrl(runId, path) {
+      return hosted
+        ? `${base}/runs/${encodeURIComponent(runId)}/data/${path}`
+        : `/data/${encodeURIComponent(runId)}/${path}`;
+    },
+    async fetchText(url) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${r.status}`);
+      return r.text();
+    },
+    async fetchJsonOrDefault(url, fallback) {
+      try {
+        const r = await fetch(url);
+        if (!r.ok) return fallback;
+        return await r.json();
+      } catch (e) {
+        return fallback;
+      }
+    },
+    async initialRunId() {
+      if (hosted) return null; // no CLI-launched "first run" concept when hosted
+      try {
+        const j = await fetchJson("/api/initial-run");
+        return j.run_id;
+      } catch (e) {
+        return null;
+      }
+    },
+    listRuns() { return fetchJson(`${base}/runs`); },
+    createRun(config) {
+      return fetchJson(`${base}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(config),
+      });
+    },
+    getStatus(runId) { return fetchJson(`${base}/runs/${encodeURIComponent(runId)}/status`); },
+    async cancelRun(runId) {
+      await fetch(`${base}/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+    },
+    async deleteRun(runId) {
+      await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+    },
+  };
+}
+
+const backend = createBackendClient();
 
 /* ==========================================================================
    Data load, parse, classify
@@ -463,63 +697,221 @@ function addAxisMarker(scene, origin, axis, color, length) {
 }
 
 /* ==========================================================================
-   Global state
+   Per-tab state
    ========================================================================== */
 
-let allRows = [];
-let runMeta = { paradigm_mode: null };
-let currentView = "overview";
-let currentCaseId = null;
-let visibleCaseIds = [];         // the grid's current filtered+sorted order, for detail prev/next
-const detailCache = new Map();   // case_id -> {case, metrics, paradigmResult} | "unavailable"
+class RunTab {
+  constructor(runId) {
+    this.runId = runId;
+    this.lifecycle = "loading"; // loading | queued | running | done | failed | canceled | error
+    this.error = null;
+    this.progress = null;       // {completed, total, current_case} while queued/running
+    this.pollHandle = null;
 
-const thresholds = { originPassMax: 5, originFailMin: 15, axisPassMax: 5, axisFailMin: 15 };
-const filters = {
-  status: new Set(["pass", "near", "fail", "stub"]),
-  rotationMin: 0, rotationMax: 30,
-  translationMin: 0, translationMax: 100,
-  failureStage: "",
-};
-let sortKey = "worst_origin";
+    this.allRows = [];
+    this.runMeta = { paradigm_mode: null };
+    this.dataBounds = { rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100 };
+    this.failureStages = [];
+
+    this.thresholds = { originPassMax: 5, originFailMin: 15, axisPassMax: 5, axisFailMin: 15 };
+    this.filters = {
+      status: new Set(["pass", "near", "fail", "stub"]),
+      rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
+      failureStage: "",
+    };
+    this.sortKey = "worst_origin";
+
+    this.view = "overview";     // overview | grid | detail
+    this.caseId = null;
+    this.visibleCaseIds = [];
+    this.detailCache = new Map(); // case_id -> {case, metrics, paradigmResult} | "unavailable"
+  }
+}
+
+const openRuns = new Map();  // runId -> RunTab
+let activeRunId = null;      // a real runId, "__new__" (generate form), or null (empty state)
 
 const themeToggleEl = document.querySelector("theme-toggle");
 const isLightTheme = () => themeToggleEl.theme === "light";
 
+function activeTab() {
+  if (!activeRunId || activeRunId === "__new__") return null;
+  return openRuns.get(activeRunId) || null;
+}
+
 /* ==========================================================================
-   Data load
+   Run lifecycle: load, poll, cancel, close
    ========================================================================== */
 
-async function loadData() {
-  const [manifestText, metaJson] = await Promise.all([
-    fetch("/data/manifest.csv").then(r => { if (!r.ok) throw new Error("no manifest.csv"); return r.text(); }),
-    fetch("/data/run_meta.json").then(r => r.ok ? r.json() : { paradigm_mode: null }).catch(() => ({ paradigm_mode: null })),
-  ]);
-  runMeta = metaJson;
-  const { headers, rows } = parseCsv(manifestText);
-  allRows = rows.map(cells => normalizeRow(headers, cells));
+async function loadRunData(tab) {
+  try {
+    const [manifestText, metaJson] = await Promise.all([
+      backend.fetchText(backend.dataUrl(tab.runId, "manifest.csv")),
+      backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "run_meta.json"), { paradigm_mode: null }),
+    ]);
+    tab.runMeta = metaJson;
+    const { headers, rows } = parseCsv(manifestText);
+    tab.allRows = rows.map(cells => normalizeRow(headers, cells));
 
-  // Derive slider bounds from actual data instead of hardcoding them.
-  const rotations = allRows.map(r => r.rotation_degrees).filter(v => v !== null);
-  const translations = allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
-  if (rotations.length) {
-    filters.rotationMin = Math.min(...rotations); filters.rotationMax = Math.max(...rotations);
-    setSlider("rotation-min", Math.min(...rotations), Math.max(...rotations), filters.rotationMin);
-    setSlider("rotation-max", Math.min(...rotations), Math.max(...rotations), filters.rotationMax);
-  }
-  if (translations.length) {
-    filters.translationMin = Math.min(...translations); filters.translationMax = Math.max(...translations);
-    setSlider("translation-min", Math.min(...translations), Math.max(...translations), filters.translationMin);
-    setSlider("translation-max", Math.min(...translations), Math.max(...translations), filters.translationMax);
-  }
+    const rotations = tab.allRows.map(r => r.rotation_degrees).filter(v => v !== null).map(Math.abs);
+    const translations = tab.allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
+    tab.dataBounds = {
+      rotationMin: rotations.length ? Math.min(...rotations) : 0,
+      rotationMax: rotations.length ? Math.max(...rotations) : 30,
+      translationMin: translations.length ? Math.min(...translations) : 0,
+      translationMax: translations.length ? Math.max(...translations) : 100,
+    };
+    tab.filters.rotationMin = tab.dataBounds.rotationMin;
+    tab.filters.rotationMax = tab.dataBounds.rotationMax;
+    tab.filters.translationMin = tab.dataBounds.translationMin;
+    tab.filters.translationMax = tab.dataBounds.translationMax;
+    tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
 
-  const stages = [...new Set(allRows.map(r => r.failure_stage).filter(Boolean))].sort();
-  const sel = document.getElementById("failure-stage-select");
-  for (const s of stages) {
-    const opt = document.createElement("option");
-    opt.value = s; opt.textContent = s;
-    sel.appendChild(opt);
+    // Don't stomp a terminal canceled/failed status just because data loaded fine.
+    if (tab.lifecycle !== "canceled" && tab.lifecycle !== "failed") tab.lifecycle = "done";
+  } catch (e) {
+    if (tab.lifecycle !== "canceled" && tab.lifecycle !== "failed") {
+      tab.lifecycle = "error";
+      tab.error = String((e && e.message) || e);
+    }
   }
 }
+
+function ensureTabExists(runId) {
+  if (openRuns.has(runId)) return openRuns.get(runId);
+  const tab = new RunTab(runId);
+  openRuns.set(runId, tab);
+  loadRunData(tab).then(render);
+  return tab;
+}
+
+function startPolling(tab) {
+  const poll = async () => {
+    try {
+      const s = await backend.getStatus(tab.runId);
+      tab.progress = s;
+      tab.lifecycle = s.status;
+      if (s.status === "done" || s.status === "failed" || s.status === "canceled") {
+        await loadRunData(tab);
+        render();
+        return;
+      }
+      render();
+      tab.pollHandle = setTimeout(poll, 1500);
+    } catch (e) {
+      tab.lifecycle = "error";
+      tab.error = String((e && e.message) || e);
+      render();
+    }
+  };
+  poll();
+}
+
+async function closeTab(runId) {
+  const tab = openRuns.get(runId);
+  if (tab && tab.pollHandle) clearTimeout(tab.pollHandle);
+  openRuns.delete(runId);
+  if (backend.hosted) {
+    try { await backend.deleteRun(runId); } catch (e) { /* best-effort */ }
+  }
+  if (activeRunId === runId) {
+    const remaining = [...openRuns.keys()];
+    activeRunId = remaining.length ? remaining[remaining.length - 1] : null;
+  }
+  syncHashToState();
+  render();
+}
+
+async function cancelActiveRun() {
+  const tab = activeTab();
+  if (!tab) return;
+  await backend.cancelRun(tab.runId).catch(() => {});
+}
+
+/* ==========================================================================
+   Routing (hash encodes: #<runId>, #<runId>/grid, #<runId>/case/<id>, #new)
+   ========================================================================== */
+
+function navigateTo(runId, view, caseId) {
+  if (runId === "__new__") { location.hash = "#new"; return; }
+  if (view === "detail" && caseId) location.hash = `#${encodeURIComponent(runId)}/case/${encodeURIComponent(caseId)}`;
+  else if (view === "grid") location.hash = `#${encodeURIComponent(runId)}/grid`;
+  else location.hash = `#${encodeURIComponent(runId)}`;
+}
+
+function navigateWithinActiveTab(view, caseId) {
+  if (!activeRunId || activeRunId === "__new__") return;
+  navigateTo(activeRunId, view, caseId);
+}
+
+// Reflect current in-memory state into the hash without re-triggering a
+// redundant reload (used after closing a tab, where the tab set changed but
+// there's no new data to fetch).
+function syncHashToState() {
+  if (!activeRunId) location.hash = "";
+  else if (activeRunId === "__new__") location.hash = "#new";
+  else {
+    const tab = openRuns.get(activeRunId);
+    navigateTo(activeRunId, tab.view, tab.view === "detail" ? tab.caseId : undefined);
+  }
+}
+
+function applyHash() {
+  const h = location.hash.slice(1);
+  if (!h) { render(); return; }
+  if (h === "new") { activeRunId = "__new__"; render(); return; }
+
+  const parts = h.split("/");
+  const runId = decodeURIComponent(parts[0]);
+  const tab = ensureTabExists(runId);
+  if (parts[1] === "grid") tab.view = "grid";
+  else if (parts[1] === "case" && parts[2]) { tab.view = "detail"; tab.caseId = decodeURIComponent(parts[2]); }
+  else tab.view = "overview";
+  activeRunId = runId;
+  render();
+}
+
+window.addEventListener("hashchange", applyHash);
+
+/* ==========================================================================
+   Tab bar
+   ========================================================================== */
+
+function renderTabBar() {
+  const bar = document.getElementById("run-tab-bar");
+  bar.innerHTML = "";
+  for (const [runId, tab] of openRuns) {
+    const el = document.createElement("div");
+    el.className = "tab" + (runId === activeRunId ? " active" : "");
+    const dotClass = { loading: "", queued: "tab-dot--queued", running: "tab-dot--running",
+      done: "tab-dot--done", failed: "tab-dot--failed", canceled: "tab-dot--canceled",
+      error: "tab-dot--failed" }[tab.lifecycle] || "";
+    el.innerHTML = `
+      <span class="tab-dot ${dotClass}"></span>
+      <span class="tab-label">${tab.runId}</span>
+      <button class="tab-close" aria-label="Close ${tab.runId}">&times;</button>
+    `;
+    el.addEventListener("click", (e) => {
+      if (e.target.closest(".tab-close")) return;
+      navigateTo(runId);
+    });
+    el.querySelector(".tab-close").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeTab(runId);
+    });
+    bar.appendChild(el);
+  }
+  const addBtn = document.createElement("button");
+  addBtn.className = "tab-add" + (activeRunId === "__new__" ? " active" : "");
+  addBtn.textContent = "+";
+  addBtn.title = "Generate a new run";
+  addBtn.addEventListener("click", () => navigateTo("__new__"));
+  bar.appendChild(addBtn);
+}
+
+/* ==========================================================================
+   Controls sync (sliders/chips/selects reflect whichever tab is active)
+   ========================================================================== */
 
 function setSlider(name, min, max, value) {
   const el = document.querySelector(`labeled-slider[name="${name}"]`);
@@ -530,31 +922,58 @@ function setSlider(name, min, max, value) {
   el.configure({ min, max, value });
 }
 
+function setChip(selector, on) {
+  const el = document.querySelector(selector);
+  if (el && typeof el.setOn === "function") el.setOn(on);
+}
+
+function syncControlsToTab(tab) {
+  setSlider("origin-pass-max", 0, 50, tab.thresholds.originPassMax);
+  setSlider("origin-fail-min", 0, 100, tab.thresholds.originFailMin);
+  setSlider("axis-pass-max", 0, 50, tab.thresholds.axisPassMax);
+  setSlider("axis-fail-min", 0, 100, tab.thresholds.axisFailMin);
+  const b = tab.dataBounds;
+  setSlider("rotation-min", b.rotationMin, b.rotationMax, tab.filters.rotationMin);
+  setSlider("rotation-max", b.rotationMin, b.rotationMax, tab.filters.rotationMax);
+  setSlider("translation-min", b.translationMin, b.translationMax, tab.filters.translationMin);
+  setSlider("translation-max", b.translationMin, b.translationMax, tab.filters.translationMax);
+
+  for (const key of ["pass", "near", "fail", "stub"]) {
+    setChip(`#status-chips chip-toggle[data-key="${key}"]`, tab.filters.status.has(key));
+  }
+
+  const stageSel = document.getElementById("failure-stage-select");
+  stageSel.innerHTML = `<option value="">All</option>` + tab.failureStages.map(s => `<option value="${s}">${s}</option>`).join("");
+  stageSel.value = tab.filters.failureStage;
+
+  document.getElementById("sort-select").value = tab.sortKey;
+}
+
 /* ==========================================================================
    Filtering / sorting
    ========================================================================== */
 
-function classifiedRows() {
-  return allRows.map(row => ({ row, status: classifyStatus(row, thresholds, runMeta) }));
+function classifiedRows(tab) {
+  return tab.allRows.map(row => ({ row, status: classifyStatus(row, tab.thresholds, tab.runMeta) }));
 }
 
-function applyFilters(classified) {
+function applyFilters(tab, classified) {
   return classified.filter(({ row, status }) => {
-    if (!filters.status.has(status)) return false;
+    if (!tab.filters.status.has(status)) return false;
     if (row.rotation_degrees !== null) {
       const abs = Math.abs(row.rotation_degrees);
-      if (abs < filters.rotationMin || abs > filters.rotationMax) return false;
+      if (abs < tab.filters.rotationMin || abs > tab.filters.rotationMax) return false;
     }
     if (row.translation_mm_magnitude !== null &&
-        (row.translation_mm_magnitude < filters.translationMin || row.translation_mm_magnitude > filters.translationMax)) {
+        (row.translation_mm_magnitude < tab.filters.translationMin || row.translation_mm_magnitude > tab.filters.translationMax)) {
       return false;
     }
-    if (filters.failureStage && row.failure_stage !== filters.failureStage) return false;
+    if (tab.filters.failureStage && row.failure_stage !== tab.filters.failureStage) return false;
     return true;
   });
 }
 
-function applySort(classified) {
+function applySort(tab, classified) {
   const withNullsLast = (getVal, desc = true) => (a, b) => {
     const va = getVal(a.row), vb = getVal(b.row);
     if (va === null && vb === null) return 0;
@@ -570,21 +989,39 @@ function applySort(classified) {
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
   };
-  return [...classified].sort(comparators[sortKey] || comparators.worst_origin);
+  return [...classified].sort(comparators[tab.sortKey] || comparators.worst_origin);
 }
 
-function currentGridRows() {
-  return applySort(applyFilters(classifiedRows()));
+function currentGridRows(tab) {
+  return applySort(tab, applyFilters(tab, classifiedRows(tab)));
+}
+
+/* ==========================================================================
+   Status banners (shown above overview/grid/detail for non-"done" tabs)
+   ========================================================================== */
+
+function renderStatusBanner(tab, elId) {
+  const el = document.getElementById(elId);
+  if (tab.lifecycle === "canceled") {
+    el.innerHTML = `<div class="status-banner status-banner--canceled">Canceled after ${tab.progress ? tab.progress.completed : "?"} of ${tab.progress ? tab.progress.total : "?"} cases — showing partial data.</div>`;
+  } else if (tab.lifecycle === "failed") {
+    el.innerHTML = `<div class="status-banner status-banner--failed">Run failed: ${tab.error || (tab.progress && tab.progress.error) || "unknown error"}</div>`;
+  } else if (tab.lifecycle === "error") {
+    el.innerHTML = `<div class="status-banner status-banner--error">Couldn't load this run's data: ${tab.error || "unknown error"}</div>`;
+  } else {
+    el.innerHTML = "";
+  }
 }
 
 /* ==========================================================================
    View: Run overview
    ========================================================================== */
 
-function renderOverview() {
-  const classified = classifiedRows();
+function renderOverview(tab) {
+  renderStatusBanner(tab, "overview-status-banner");
+  const classified = classifiedRows(tab);
   const real = classified.filter(({ status }) => status !== "stub");
-  const total = allRows.length;
+  const total = tab.allRows.length;
   const counts = { pass: 0, near: 0, fail: 0, stub: 0 };
   for (const { status } of classified) counts[status]++;
 
@@ -609,8 +1046,8 @@ function renderOverview() {
   if (counts.stub) stat("Stub cases (excluded from stats)", counts.stub);
 
   renderFailureHistogram(real);
-  renderWorstList("worst-origin", real, "origin_error_mm", "mm");
-  renderWorstList("worst-axis", real, "axis_error_degrees", "°");
+  renderWorstList(tab, "worst-origin", real, "origin_error_mm", "mm");
+  renderWorstList(tab, "worst-axis", real, "axis_error_degrees", "°");
 }
 
 function renderFailureHistogram(real) {
@@ -648,7 +1085,7 @@ function renderFailureHistogram(real) {
   }
 }
 
-function renderWorstList(elId, real, field, unit) {
+function renderWorstList(tab, elId, real, field, unit) {
   const el = document.getElementById(elId);
   el.innerHTML = "";
   const ranked = real
@@ -662,7 +1099,7 @@ function renderWorstList(elId, real, field, unit) {
   for (const { row } of ranked) {
     const li = document.createElement("li");
     const a = document.createElement("a");
-    a.href = `#case/${row.case_id}`;
+    a.href = `#${encodeURIComponent(tab.runId)}/case/${encodeURIComponent(row.case_id)}`;
     a.innerHTML = `<span>${row.case_id}</span><span class="val">${fmt(row[field])}${unit}</span>`;
     li.appendChild(a);
     el.appendChild(li);
@@ -683,10 +1120,11 @@ const thumbObserver = new IntersectionObserver((entries) => {
 }, { root: null, rootMargin: "200px" });
 
 async function renderCardThumbnail(card) {
+  const runId = card.dataset.runId;
   const caseId = card.dataset.caseId;
   const thumbEl = card.querySelector(".cs-variant-card__thumb");
   try {
-    const geometry = await loadSTL(`/data/cases/${caseId}/perturbed_mesh.stl`);
+    const geometry = await loadSTL(backend.dataUrl(runId, `cases/${caseId}/perturbed_mesh.stl`));
     const dataUrl = renderThumbnailDataURL(geometry, isLightTheme());
     geometry.dispose();
     const img = document.createElement("img");
@@ -701,23 +1139,25 @@ async function renderCardThumbnail(card) {
   }
 }
 
-function renderGrid() {
-  visibleCaseIds = currentGridRows().map(({ row }) => row.case_id);
+function renderGrid(tab) {
+  renderStatusBanner(tab, "grid-status-banner");
+  tab.visibleCaseIds = currentGridRows(tab).map(({ row }) => row.case_id);
   const gridEl = document.getElementById("case-grid");
   gridEl.innerHTML = "";
   document.getElementById("grid-summary").textContent =
-    `${visibleCaseIds.length} of ${allRows.length} cases shown`;
+    `${tab.visibleCaseIds.length} of ${tab.allRows.length} cases shown`;
 
-  if (!visibleCaseIds.length) {
+  if (!tab.visibleCaseIds.length) {
     gridEl.innerHTML = `<div class="empty-note">No cases match the current filters.</div>`;
     return;
   }
 
-  for (const { row, status } of currentGridRows()) {
+  for (const { row, status } of currentGridRows(tab)) {
     const card = document.createElement("div");
     card.className = "cs-variant-card";
     card.dataset.status = status;
     card.dataset.caseId = row.case_id;
+    card.dataset.runId = tab.runId;
 
     const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
     const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
@@ -741,7 +1181,7 @@ function renderGrid() {
         ${row.failure_stage ? `<span class="cs-badge cs-badge--neutral">${row.failure_stage}</span>` : ""}
       </div>
     `;
-    card.addEventListener("click", () => navigateTo("detail", row.case_id));
+    card.addEventListener("click", () => navigateTo(tab.runId, "detail", row.case_id));
     gridEl.appendChild(card);
     thumbObserver.observe(card);
   }
@@ -788,11 +1228,13 @@ function ensureDetailScene() {
   })();
 }
 
-async function renderDetail(caseId) {
+async function renderDetail(tab) {
+  renderStatusBanner(tab, "detail-status-banner");
   ensureDetailScene();
+  const caseId = tab.caseId;
   document.getElementById("detail-case-id").textContent = caseId;
-  const row = allRows.find(r => r.case_id === caseId);
-  const status = row ? classifyStatus(row, thresholds, runMeta) : "stub";
+  const row = tab.allRows.find(r => r.case_id === caseId);
+  const status = row ? classifyStatus(row, tab.thresholds, tab.runMeta) : "stub";
   const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
   const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
   document.getElementById("detail-status-badge").innerHTML = `<span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>`;
@@ -802,7 +1244,7 @@ async function renderDetail(caseId) {
 
   // Mesh
   try {
-    const geometry = await loadSTL(`/data/cases/${caseId}/perturbed_mesh.stl`);
+    const geometry = await loadSTL(backend.dataUrl(tab.runId, `cases/${caseId}/perturbed_mesh.stl`));
     const { center, radius } = computeFit(geometry);
     const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
     const mesh = new THREE.Mesh(geometry, material);
@@ -812,7 +1254,7 @@ async function renderDetail(caseId) {
     detailOrbit.fitTo(center, radius);
 
     // Overlay markers, once detail JSON is available
-    const detail = await fetchCaseDetail(caseId);
+    const detail = await fetchCaseDetail(tab, caseId);
     if (detail && detail !== "unavailable" && document.getElementById("overlay-toggle").on) {
       detailMarkerGroup = new THREE.Group();
       const gt = detail.case.ground_truth;
@@ -829,32 +1271,32 @@ async function renderDetail(caseId) {
     // no mesh (e.g. a harness-failure case with no case directory at all) — leave the viewport empty
   }
 
-  renderDetailSections(caseId);
+  renderDetailSections(tab, caseId);
 }
 
-async function fetchCaseDetail(caseId) {
-  if (detailCache.has(caseId)) return detailCache.get(caseId);
+async function fetchCaseDetail(tab, caseId) {
+  if (tab.detailCache.has(caseId)) return tab.detailCache.get(caseId);
   try {
     const [caseJson, metricsJson, paradigmResult] = await Promise.all([
-      fetch(`/data/cases/${caseId}/case.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      fetch(`/data/cases/${caseId}/metrics.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      fetch(`/data/cases/${caseId}/paradigm_result.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/case.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/metrics.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_result.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
     ]);
     const detail = { case: caseJson, metrics: metricsJson, paradigmResult };
-    detailCache.set(caseId, detail);
+    tab.detailCache.set(caseId, detail);
     return detail;
   } catch (e) {
-    detailCache.set(caseId, "unavailable");
+    tab.detailCache.set(caseId, "unavailable");
     return "unavailable";
   }
 }
 
 function vecStr(v) { return v ? `(${v.map(x => x.toFixed(2)).join(", ")})` : "—"; }
 
-async function renderDetailSections(caseId) {
+async function renderDetailSections(tab, caseId) {
   const el = document.getElementById("detail-sections");
   el.innerHTML = `<div class="cs-card"><span class="empty-note">Loading…</span></div>`;
-  const detail = await fetchCaseDetail(caseId);
+  const detail = await fetchCaseDetail(tab, caseId);
   if (detail === "unavailable") {
     el.innerHTML = `<div class="cs-card"><span class="empty-note">Detail unavailable for this case (no case data was written — likely a harness-level failure).</span></div>`;
     return;
@@ -918,55 +1360,133 @@ async function renderDetailSections(caseId) {
 }
 
 /* ==========================================================================
-   View switching / routing
+   View: Generate form
    ========================================================================== */
 
-function navigateTo(view, caseId) {
-  location.hash = view === "detail" ? `#case/${caseId}` : `#${view}`;
+function buildRunConfigFromForm(form) {
+  const data = new FormData(form);
+  const config = {
+    num_cases: parseInt(data.get("num_cases"), 10) || 10,
+    base_seed: parseInt(data.get("base_seed"), 10) || 0,
+    perturbations: {
+      rotation: {
+        enabled: !!document.querySelector('chip-toggle[data-key="rotation_enabled"]').on,
+        max_degrees: parseFloat(data.get("rotation_max_degrees")) || 0,
+      },
+      translation: {
+        enabled: !!document.querySelector('chip-toggle[data-key="translation_enabled"]').on,
+        max_abs_mm: parseFloat(data.get("translation_max_abs_mm")) || 0,
+      },
+    },
+    paradigm: {
+      mode: data.get("paradigm_mode") || "stub",
+      save_intermediates: !!document.querySelector('chip-toggle[data-key="save_intermediates"]').on,
+    },
+    shape: {
+      save_bone_mesh: !!document.querySelector('chip-toggle[data-key="save_bone_mesh"]').on,
+    },
+  };
+  const runId = (data.get("run_id") || "").trim();
+  if (runId) config.run_id = runId;
+  return config;
 }
 
-function applyHash() {
-  const h = location.hash.slice(1);
-  if (h.startsWith("case/")) { currentView = "detail"; currentCaseId = h.slice(5); }
-  else if (h === "grid") { currentView = "grid"; }
-  else { currentView = "overview"; }
-  renderShell();
-}
-
-function renderShell() {
-  for (const v of ["overview", "grid", "detail"]) {
-    document.getElementById(`view-${v}`).hidden = v !== currentView;
-    document.getElementById(`controls-${v}`).hidden = v !== currentView;
+async function submitGenerateForm(e) {
+  e.preventDefault();
+  const errEl = document.getElementById("generate-error");
+  errEl.hidden = true;
+  const config = buildRunConfigFromForm(e.target);
+  try {
+    const { run_id } = await backend.createRun(config);
+    const tab = new RunTab(run_id);
+    tab.lifecycle = "queued";
+    openRuns.set(run_id, tab);
+    startPolling(tab);
+    navigateTo(run_id);
+  } catch (err) {
+    errEl.textContent = `Failed to start generation: ${err.message || err}`;
+    errEl.hidden = false;
   }
-  if (currentView === "overview") renderOverview();
-  else if (currentView === "grid") renderGrid();
-  else if (currentView === "detail") renderDetail(currentCaseId);
 }
 
-window.addEventListener("hashchange", applyHash);
+document.getElementById("generate-form").addEventListener("submit", submitGenerateForm);
+document.getElementById("btn-new-run-empty").addEventListener("click", () => navigateTo("__new__"));
+
+/* ==========================================================================
+   Render dispatch
+   ========================================================================== */
+
+function render() {
+  renderTabBar();
+
+  let mode;
+  if (activeRunId === "__new__") mode = "generate";
+  else if (!activeRunId) mode = "empty";
+  else {
+    const tab = openRuns.get(activeRunId);
+    mode = (tab && (tab.lifecycle === "queued" || tab.lifecycle === "running")) ? "progress" : (tab || {}).view || "overview";
+  }
+
+  for (const v of ["empty", "generate", "progress", "overview", "grid", "detail"]) {
+    const controls = document.getElementById(`controls-${v}`);
+    if (controls) controls.hidden = v !== mode;
+    const view = document.getElementById(`view-${v}`);
+    if (view) view.hidden = v !== mode;
+  }
+
+  if (mode === "empty" || mode === "generate") return;
+
+  const tab = openRuns.get(activeRunId);
+  if (!tab) return;
+
+  if (mode === "progress") { renderProgress(tab); return; }
+
+  syncControlsToTab(tab);
+  if (mode === "overview") renderOverview(tab);
+  else if (mode === "grid") renderGrid(tab);
+  else if (mode === "detail") renderDetail(tab);
+}
+
+// Renders into #view-progress's own static child elements — never touches
+// view-overview/view-grid/view-detail's DOM, so once the run finishes and
+// mode switches to a real view, that view's expected elements are intact.
+function renderProgress(tab) {
+  const p = tab.progress || { completed: 0, total: "?", current_case: null };
+  const pct = (typeof p.total === "number" && p.total > 0) ? Math.round((p.completed / p.total) * 100) : 0;
+  document.getElementById("progress-heading").textContent = tab.lifecycle === "queued" ? "Queued…" : "Generating…";
+  document.getElementById("progress-fill").style.width = pct + "%";
+  document.getElementById("progress-caption").textContent =
+    `${p.completed} of ${p.total} cases${p.current_case ? ` — ${p.current_case}` : ""}`;
+}
+
+document.getElementById("btn-cancel-generation").addEventListener("click", cancelActiveRun);
 
 /* ==========================================================================
    Wiring
    ========================================================================== */
 
-document.getElementById("btn-goto-grid").addEventListener("click", () => navigateTo("grid"));
-document.getElementById("btn-back-to-grid").addEventListener("click", () => navigateTo("grid"));
+document.getElementById("btn-goto-grid").addEventListener("click", () => navigateWithinActiveTab("grid"));
+document.getElementById("btn-back-to-grid").addEventListener("click", () => navigateWithinActiveTab("grid"));
 document.getElementById("btn-prev-case").addEventListener("click", () => {
-  const idx = visibleCaseIds.indexOf(currentCaseId);
-  if (idx > 0) navigateTo("detail", visibleCaseIds[idx - 1]);
+  const tab = activeTab(); if (!tab) return;
+  const idx = tab.visibleCaseIds.indexOf(tab.caseId);
+  if (idx > 0) navigateTo(tab.runId, "detail", tab.visibleCaseIds[idx - 1]);
 });
 document.getElementById("btn-next-case").addEventListener("click", () => {
-  const idx = visibleCaseIds.indexOf(currentCaseId);
-  if (idx >= 0 && idx < visibleCaseIds.length - 1) navigateTo("detail", visibleCaseIds[idx + 1]);
+  const tab = activeTab(); if (!tab) return;
+  const idx = tab.visibleCaseIds.indexOf(tab.caseId);
+  if (idx >= 0 && idx < tab.visibleCaseIds.length - 1) navigateTo(tab.runId, "detail", tab.visibleCaseIds[idx + 1]);
 });
 document.getElementById("overlay-toggle").addEventListener("chip-toggle", () => {
-  if (currentView === "detail") renderDetail(currentCaseId);
+  const tab = activeTab();
+  if (tab && tab.view === "detail") renderDetail(tab);
 });
 
 document.getElementById("status-chips").addEventListener("chip-toggle", e => {
+  const tab = activeTab(); if (!tab) return;
   const { key, on } = e.detail;
-  if (on) filters.status.add(key); else filters.status.delete(key);
-  if (currentView === "grid") renderGrid();
+  if (on) tab.filters.status.add(key); else tab.filters.status.delete(key);
+  if (tab.view === "grid") renderGrid(tab);
 });
 
 for (const [name, prop] of [
@@ -974,8 +1494,9 @@ for (const [name, prop] of [
   ["axis-pass-max", "axisPassMax"], ["axis-fail-min", "axisFailMin"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
-    thresholds[prop] = e.detail.value;
-    if (currentView === "grid") renderGrid();
+    const tab = activeTab(); if (!tab) return;
+    tab.thresholds[prop] = e.detail.value;
+    if (tab.view === "grid") renderGrid(tab);
   });
 }
 for (const [name, prop] of [
@@ -983,54 +1504,38 @@ for (const [name, prop] of [
   ["translation-min", "translationMin"], ["translation-max", "translationMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
-    filters[prop] = e.detail.value;
-    if (currentView === "grid") renderGrid();
+    const tab = activeTab(); if (!tab) return;
+    tab.filters[prop] = e.detail.value;
+    if (tab.view === "grid") renderGrid(tab);
   });
 }
 document.getElementById("failure-stage-select").addEventListener("change", e => {
-  filters.failureStage = e.target.value;
-  renderGrid();
+  const tab = activeTab(); if (!tab) return;
+  tab.filters.failureStage = e.target.value;
+  renderGrid(tab);
 });
 document.getElementById("sort-select").addEventListener("change", e => {
-  sortKey = e.target.value;
-  renderGrid();
+  const tab = activeTab(); if (!tab) return;
+  tab.sortKey = e.target.value;
+  renderGrid(tab);
 });
 
 /* ==========================================================================
    Init
    ========================================================================== */
 
-function renderNoDataAvailable() {
-  // No /data/manifest.csv reachable — expected when this page is opened from
-  // somewhere other than parable's own local devserver (e.g. the hosted
-  // marketing site's /apps/parable embed), since this viewer only ever reads
-  // a local `parable run` output and there's no hosted proxy for that data.
-  for (const v of ["overview", "grid", "detail"]) {
-    document.getElementById(`view-${v}`).hidden = true;
-    document.getElementById(`controls-${v}`).hidden = true;
+async function init() {
+  if (!location.hash) {
+    const initialRunId = await backend.initialRunId();
+    if (initialRunId) {
+      location.hash = `#${encodeURIComponent(initialRunId)}`;
+      return; // hashchange -> applyHash()
+    }
   }
-  const main = document.querySelector("main");
-  const note = document.createElement("div");
-  note.className = "view";
-  note.innerHTML = `
-    <div class="cs-card" style="max-width:520px;">
-      <h2 style="margin-top:0;font-family:var(--font-display-2);font-size:16px;">No local run data available</h2>
-      <p style="color:var(--color-muted);font-size:13px;line-height:1.6;">
-        This viewer reads the output of a local <code>parable run</code> — it has no data to
-        show when opened from here. Install parable and run it locally:
-      </p>
-      <pre style="font-size:12px;color:var(--color-text);background:var(--color-panel-2);padding:12px;border-radius:var(--radius-sm);overflow-x:auto;">parable run --config examples/basic_run.yaml
-parable viewer --run runs/dev_run</pre>
-    </div>`;
-  main.appendChild(note);
+  applyHash();
 }
 
-try {
-  await loadData();
-  applyHash();
-} catch (e) {
-  renderNoDataAvailable();
-}
+init();
 </script>
 </body>
 </html>

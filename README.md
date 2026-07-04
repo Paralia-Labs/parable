@@ -42,9 +42,10 @@ flowchart TD
         K --> L["case.json, metrics.json,\nparadigm_result.json,\nmanifest.csv row"]
     end
 
-    subgraph Review["6 . Review"]
-        L --> M["parable viewer:\nRun overview -> Case grid -> Case detail,\nvariant-card gallery, filter/sort"]
+    subgraph Review["6 . Review & generate"]
+        L --> M["parable viewer:\nRun overview -> Case grid -> Case detail,\nvariant-card gallery, filter/sort,\ntabs per open run"]
         M --> N["spot failure clusters —\nlimited today to pose-only recipes\n(rotation/translation), since defect\ninjection isn't implemented yet"]
+        O["+ Generate a run\n(configure num_cases/seed/perturbations\nin the browser, jobs.py::RunRegistry\nruns it, one at a time)"] -.-> A
     end
 ```
 
@@ -55,16 +56,22 @@ Boxes 1–6 are implemented and working today (rotation/translation/shape genera
 ```text
 parable/
   pyproject.toml
+  requirements.txt           # pip deps for the hosted API's Docker image (mirrors paradigm's own)
+  Dockerfile                 # hosted API, deployed as its own Railway service (see io/api.py's docstring)
+  railway.toml
   README.md
   examples/
     basic_run.yaml
   viewer/                    # the review viewer app (served by `parable viewer`)
-    index.html               #   3-level UI: Run overview -> Case grid -> Case detail
+    index.html               #   3-level UI + tabs per open run + a generate form
   parable/                   # the importable package
-    cli.py                   # orchestrates one run: generate -> perturb -> run paradigm -> evaluate -> manifest
+    cli.py                   # run_config(): the core generate->perturb->paradigm->evaluate->manifest loop;
+                              #   run() (the CLI entrypoint) is a thin wrapper loading a YAML config
     config.py                # pydantic RunConfig — see "Configuration" below
     types.py                 # GroundTruth, CasePaths, SyntheticCase, ParadigmResult dataclasses
     math_utils.py            # normalize, random_unit_vector, rotation_matrix, axis_angle_error_degrees
+    jobs.py                  # RunRegistry: the one shared job queue/progress/cancel implementation,
+                              #   used by both viewer/server.py (local) and io/api.py (hosted)
     generators/
       openlimbtt_adapter.py  # thin call-through — the ONLY file outside the sandbox that touches it
       openlimbtt/            # SANDBOXED — see its own NOTICE.md/LICENSE (CC BY-SA 4.0 data)
@@ -80,7 +87,10 @@ parable/
       io.py                  # write_json, append_manifest_row
     viewer/
       README.md              # viewer usage + architecture notes
-      server.py              # stdlib static server backing `parable viewer`
+      server.py              # stdlib server backing `parable viewer` — static files + /api/runs* (local)
+    io/
+      api.py                 # FastAPI transport backing the hosted embed — same RunRegistry, gated by a
+                              #   shared secret, reached only through the Website's proxy routes
 ```
 
 ## Configuration (`config.py::RunConfig`)
@@ -139,6 +149,7 @@ source .venv/bin/activate
 pip install -e ../paradigm   # paradigm has no workspace/path-dependency tooling set up; install it first
 pip install -e .
 parable run --config examples/basic_run.yaml
+parable viewer --run runs/dev_run   # or just `parable viewer` — generate directly from the browser
 ```
 
 The default run writes to:
@@ -157,6 +168,18 @@ runs/dev_run/
 ```
 
 If a single case raises unexpectedly, `cli.py` catches it and records a `failure_stage="harness"` manifest row rather than aborting the rest of the run — useful right now since `mode="api"` fails every case at the sdf stage on machines without `pysdf`.
+
+## Hosted deployment (generate/review from `paralia.io/apps/parable`)
+
+The Website's `/apps/parable` embed talks to a parable Railway service exactly the way it already talks to paradigm's — see `parable/parable/io/api.py`'s module docstring for the full reasoning (a separate service, not merged into paradigm's, so a long generation never blocks paradigm's live viewer). All the code for this is in place; standing it up needs a few account-level steps only you can do:
+
+1. **Add a new Railway service** in the same Railway project paradigm's service already lives in — point it at this repo, root directory `06_Code/paralia/parable`, Dockerfile builder (it'll pick up `Dockerfile`/`railway.toml` in this directory automatically).
+2. **Set its environment variables** — reuse the project's existing shared `API_INTERNAL_SECRET` variable (Railway lets you share one variable across multiple services in a project, rather than retyping it) and `ALLOWED_ORIGINS` (same value as paradigm's service, e.g. `https://www.paralia.io`). Optionally set `PARABLE_RUNS_DIR` if the container's default temp directory isn't suitable.
+3. **Deploy it**, then copy its public URL (e.g. `https://parable-api-production.up.railway.app`).
+4. **On the Website (Vercel) side**, add one new environment variable: `PARABLE_API_URL` set to that URL — see `Website/.env.example` for the exact name and a one-line description of each var it depends on.
+5. **Redeploy the Website.** `/apps/parable` should then show the same generate/multi-tab experience as the local devserver, backed by the new service instead of your own machine.
+
+Runs on the hosted service are ephemeral (lost on restart/redeploy, same as paradigm's own uploaded meshes) and shared across every authenticated user — there's no per-user isolation, matching how paradigm's hosted compute already works today. Neither of those is a code limitation to fix later without a product decision first (persistent storage, per-user run scoping) — they were confirmed as the intended v1 behavior when this was designed.
 
 ## Where this is headed (not built yet)
 

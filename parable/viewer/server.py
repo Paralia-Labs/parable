@@ -1,38 +1,50 @@
 """
-Minimal local dev server for the parable review viewer. Pure stdlib
-(http.server), mirroring paradigm's io/devserver.py — no web-framework
-dependency, since this is a debugging/review tool, not a production backend.
+Local dev server for the parable review viewer. Pure stdlib (http.server),
+mirroring paradigm's io/devserver.py — no web-framework dependency.
 
-Unlike paradigm's viewer, parable's review viewer has no live-compute step to
-expose: it only ever reads already-computed artifacts from a prior `parable
-run`. So this server serves three static trees:
+Unlike a plain static-file server, this one also runs a RunRegistry
+(parable.jobs) so the viewer can list/generate/cancel/delete runs from the
+browser, not just read ones already on disk. The exact same RunRegistry
+class backs the hosted API (parable/parable/io/api.py) — this module is
+just the stdlib-http.server transport for it, the way paradigm's
+io/devserver.py and io/api.py both wrap the same io/service.py.
 
-    /                    the viewer app itself (parable/viewer/, sibling to
-                         the `parable` package — requires a source/editable
-                         install, same limitation paradigm's devserver
-                         already has)
-    /data/<path>         the run directory (manifest.csv, run_meta.json,
-                         cases/<id>/{case.json,metrics.json,paradigm_result.json,
-                         clean_mesh.stl,perturbed_mesh.stl}) — restricted to
-                         .csv/.json/.stl, anything else 404s
-    /content-system/<path>  the content-system submodule (06_Code/content-system,
-                         sibling of `paralia/`) — the viewer's <link>/<script>
-                         tags reference this as an absolute URL path rather
-                         than a `../../../` relative one, since a relative
-                         path is resolved against the *served URL*, not the
-                         file's location on disk, once it's going through an
-                         HTTP server instead of being opened via file://
+Serves:
+
+    /                        the viewer app itself (parable/viewer/)
+    /data/<run_id>/<path>    a run's artifacts (manifest.csv, run_meta.json,
+                             cases/<id>/{case.json,metrics.json,
+                             paradigm_result.json,*.stl}) — .csv/.json/.stl
+                             only, anything else 404s
+    /content-system/<path>   the content-system submodule (absolute path —
+                             see the module docstring history in git log
+                             for why this isn't a relative link)
+    GET  /api/initial-run    {"run_id": ...} or {"run_id": null} — which run,
+                             if any, to open as the first tab on load
+    GET  /api/runs           list of all runs (finished-on-disk + in-flight)
+    POST /api/runs           body = generation config -> enqueues a new run,
+                             returns {"run_id": ...} immediately (never blocks)
+    GET  /api/runs/<id>/status
+    POST /api/runs/<id>/cancel
+    DELETE /api/runs/<id>
 
 Run (via the CLI, not this module directly):
-    parable viewer --run runs/dev_run
+    parable viewer                          # no initial run, output_root=runs/
+    parable viewer --run runs/dev_run       # opens that run as the first tab
     parable viewer --config examples/basic_run.yaml
 Then open http://localhost:8801/
 """
 
 from __future__ import annotations
 
+import json
+import re
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from parable.config import RunConfig
+from parable.jobs import RunRegistry
 
 _VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 _CONTENT_SYSTEM_DIR = _VIEWER_DIR.parents[2] / "content-system"
@@ -48,6 +60,7 @@ _CONTENT_TYPES = {
 }
 
 _DATA_ALLOWED_EXTS = {".csv", ".json", ".stl"}
+_RUN_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 
 
 def _resolve_within(root: Path, rel_path: str) -> Path | None:
@@ -60,11 +73,16 @@ def _resolve_within(root: Path, rel_path: str) -> Path | None:
     return candidate
 
 
-def build_handler(run_dir: Path, viewer_dir: Path = _VIEWER_DIR):
+def _make_run_id() -> str:
+    return f"run_{int(time.time())}"
+
+
+def build_handler(registry: RunRegistry, initial_run_id: str | None, viewer_dir: Path = _VIEWER_DIR):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass  # quiet
 
+        # ── response helpers ────────────────────────────────────────────
         def _send_file(self, path: Path) -> None:
             if not path.is_file():
                 self.send_error(404)
@@ -77,19 +95,41 @@ def build_handler(run_dir: Path, viewer_dir: Path = _VIEWER_DIR):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_json(self, obj, code: int = 200) -> None:
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json_body(self) -> dict:
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length) if length else b"{}"
+            return json.loads(raw or b"{}")
+
+        # ── GET ──────────────────────────────────────────────────────────
         def do_GET(self):
             path = self.path.split("?")[0]
 
             if path.startswith("/data/"):
-                rel = path[len("/data/"):]
-                if Path(rel).suffix not in _DATA_ALLOWED_EXTS:
-                    self.send_error(404)
-                    return
-                resolved = _resolve_within(run_dir, rel)
-                if resolved is None:
-                    self.send_error(404)
-                    return
-                self._send_file(resolved)
+                self._handle_data_get(path[len("/data/"):])
+                return
+
+            if path == "/api/initial-run":
+                self._send_json({"run_id": initial_run_id})
+                return
+
+            if path == "/api/runs":
+                self._send_json(registry.list_runs())
+                return
+
+            m = re.fullmatch(r"/api/runs/([^/]+)/status", path)
+            if m:
+                try:
+                    self._send_json(registry.status(m.group(1)))
+                except KeyError:
+                    self._send_json({"error": "not found"}, code=404)
                 return
 
             if path.startswith("/content-system/"):
@@ -109,18 +149,78 @@ def build_handler(run_dir: Path, viewer_dir: Path = _VIEWER_DIR):
                 return
             self._send_file(resolved)
 
+        def _handle_data_get(self, rel: str) -> None:
+            parts = rel.split("/", 1)
+            if len(parts) != 2 or not _RUN_ID_RE.match(parts[0]):
+                self.send_error(404)
+                return
+            run_id, sub_rel = parts
+            if Path(sub_rel).suffix not in _DATA_ALLOWED_EXTS:
+                self.send_error(404)
+                return
+            run_dir = registry.output_root / run_id
+            resolved = _resolve_within(run_dir, sub_rel)
+            if resolved is None:
+                self.send_error(404)
+                return
+            self._send_file(resolved)
+
+        # ── POST ─────────────────────────────────────────────────────────
+        def do_POST(self):
+            path = self.path.split("?")[0]
+
+            if path == "/api/runs":
+                try:
+                    body = self._read_json_body()
+                    body = dict(body)
+                    body.setdefault("run_id", _make_run_id())
+                    if not _RUN_ID_RE.match(body["run_id"]):
+                        self._send_json({"error": "run_id must contain only letters, digits, '.', '_', '-'"}, code=400)
+                        return
+                    body["output_root"] = str(registry.output_root)
+                    cfg = RunConfig.model_validate(body)
+                    run_id = registry.enqueue(cfg)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, code=400)
+                    return
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, code=400)
+                    return
+                self._send_json({"run_id": run_id})
+                return
+
+            m = re.fullmatch(r"/api/runs/([^/]+)/cancel", path)
+            if m:
+                try:
+                    registry.cancel(m.group(1))
+                except KeyError:
+                    self._send_json({"error": "not found"}, code=404)
+                    return
+                self._send_json({"ok": True})
+                return
+
+            self.send_error(404)
+
+        # ── DELETE ───────────────────────────────────────────────────────
+        def do_DELETE(self):
+            path = self.path.split("?")[0]
+            m = re.fullmatch(r"/api/runs/([^/]+)", path)
+            if m:
+                registry.delete(m.group(1))
+                self._send_json({"ok": True})
+                return
+            self.send_error(404)
+
     return Handler
 
 
-def serve(run_dir: Path, host: str = "127.0.0.1", port: int = 8801) -> None:
-    run_dir = Path(run_dir)
-    manifest = run_dir / "manifest.csv"
-    if not manifest.is_file():
-        raise SystemExit(
-            f"no manifest.csv found in {run_dir} — run `parable run --config <path>` first"
-        )
+def serve(output_root: Path, initial_run_id: str | None = None,
+          host: str = "127.0.0.1", port: int = 8801) -> None:
+    output_root = Path(output_root)
+    output_root.mkdir(parents=True, exist_ok=True)
 
-    handler = build_handler(run_dir)
+    registry = RunRegistry(output_root)
+    handler = build_handler(registry, initial_run_id)
     srv = ThreadingHTTPServer((host, port), handler)
     print(f"parable viewer on http://{host}:{port}/  (Ctrl+C to stop)")
     try:

@@ -11,7 +11,6 @@ from parable.runners.paradigm_adapter import run_paradigm
 from parable.evaluation.metrics import evaluate_pose_recovery
 from parable.storage.io import write_json, append_manifest_row
 from parable.types import CasePaths, GroundTruth, SyntheticCase
-from parable.viewer.server import serve as serve_viewer
 
 
 def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CasePaths:
@@ -76,8 +75,17 @@ def _run_one_case(run_dir: Path, case_id: str, shape_seed: int, pose_seed: int, 
     }
 
 
-def run(config_path: Path) -> None:
-    cfg = load_config(config_path)
+def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
+    """Run a full generate -> perturb -> paradigm -> evaluate batch for `cfg`.
+
+    `on_progress(completed, total, case_id)`, if given, fires after each case
+    (success or harness failure alike). `should_cancel()`, if given, is
+    checked before starting each case — generation can't be interrupted
+    mid-case, but stops before starting the next one. Returns the run
+    directory. Shared by the CLI (`run()` below), the local devserver's
+    background job worker, and the hosted API — all three just need a
+    RunConfig plus optional progress/cancel hooks, not a YAML file on disk.
+    """
     run_dir = cfg.output_root / cfg.run_id
     manifest_path = run_dir / "manifest.csv"
     master_rng = np.random.default_rng(cfg.base_seed)
@@ -93,6 +101,9 @@ def run(config_path: Path) -> None:
     })
 
     for idx in range(cfg.num_cases):
+        if should_cancel is not None and should_cancel():
+            break
+
         case_id = f"case_{idx + 1:06d}"
         shape_seed = int(master_rng.integers(0, 2**31 - 1))
         pose_seed = int(master_rng.integers(0, 2**31 - 1))
@@ -119,15 +130,43 @@ def run(config_path: Path) -> None:
 
         append_manifest_row(manifest_path, row)
 
+        if on_progress is not None:
+            on_progress(idx + 1, cfg.num_cases, case_id)
+
+    return run_dir
+
+
+def run(config_path: Path) -> None:
+    cfg = load_config(config_path)
+    run_dir = run_config(
+        cfg,
+        on_progress=lambda done, total, case_id: print(f"{case_id} ({done}/{total})"),
+    )
     print(f"Wrote run: {run_dir}")
-    print(f"Manifest: {manifest_path}")
+    print(f"Manifest: {run_dir / 'manifest.csv'}")
 
 
 def viewer(run_dir: Path | None, config_path: Path | None, host: str, port: int) -> None:
+    # Deferred import: server.py -> jobs.py -> cli.py (for run_config) would
+    # be a circular import if this were a top-level import instead.
+    from parable.viewer.server import serve as serve_viewer
+
+    # --run/--config just pick which run (if any) opens as the first tab —
+    # the server always operates against the whole output_root, listing and
+    # generating alongside whatever's opened initially. Neither flag given
+    # is valid too: an empty output_root, no run open yet, generate from
+    # the browser.
     if config_path is not None:
         cfg = load_config(config_path)
-        run_dir = cfg.output_root / cfg.run_id
-    serve_viewer(run_dir, host=host, port=port)
+        output_root = cfg.output_root
+        initial_run_id = cfg.run_id
+    elif run_dir is not None:
+        output_root = run_dir.parent
+        initial_run_id = run_dir.name
+    else:
+        output_root = Path("runs")
+        initial_run_id = None
+    serve_viewer(output_root, initial_run_id, host=host, port=port)
 
 
 def main() -> None:
@@ -138,9 +177,9 @@ def main() -> None:
     run_parser.add_argument("--config", type=Path, required=True)
 
     viewer_parser = sub.add_parser("viewer")
-    viewer_group = viewer_parser.add_mutually_exclusive_group(required=True)
-    viewer_group.add_argument("--run", type=Path, help="run directory, e.g. runs/dev_run")
-    viewer_group.add_argument("--config", type=Path, help="the config used to generate the run")
+    viewer_group = viewer_parser.add_mutually_exclusive_group(required=False)
+    viewer_group.add_argument("--run", type=Path, help="run directory to open first, e.g. runs/dev_run")
+    viewer_group.add_argument("--config", type=Path, help="the config used to generate the run to open first")
     viewer_parser.add_argument("--host", default="127.0.0.1")
     viewer_parser.add_argument("--port", type=int, default=8801)
 

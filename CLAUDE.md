@@ -17,10 +17,18 @@ parable run --config examples/basic_run.yaml
 # Try the real paradigm call path (vs. the default config's mode: stub) —
 # edit examples/basic_run.yaml's `paradigm.mode` to `api`, or copy it first.
 
-# Review a completed run in the browser (Run overview -> Case grid -> Case detail)
+# Review runs in the browser (Run overview -> Case grid -> Case detail),
+# with a tab per open run and a "+ Generate a run" form — no existing run
+# needed, --run/--config just pick which one opens as the first tab
+parable viewer
 parable viewer --run runs/dev_run
-# or, from the same config used to generate it:
 parable viewer --config examples/basic_run.yaml
+
+# Run the hosted API locally (same RunRegistry as `parable viewer`, FastAPI
+# transport instead of stdlib http.server — this is what's deployed to
+# Railway, not something you'd normally run yourself locally)
+pip install fastapi "uvicorn[standard]"
+API_INTERNAL_SECRET=dev uvicorn parable.io.api:app --reload --port 8090
 ```
 
 There are no automated tests in this repo yet, and no linter/formatter configured.
@@ -39,4 +47,33 @@ Parable is a synthetic-test-data harness for the sibling `paradigm` project — 
 
 The bigger future scope (defect-injection recipes beyond pose, per-pipeline-stage evaluation metrics) is documented in the root `README.md`'s "Where this is headed" section — none of it is built yet; don't assume `config.py`/`types.py` already support it beyond the fields that are actually there.
 
-**Review viewer** (`viewer/`, served by `parable viewer`): a 3-level app (Run overview → Case grid → Case detail), pure client-side vanilla JS + Three.js against static artifacts — no live compute, unlike paradigm's viewer. `viewer/server.py` is a stdlib static server serving the app at `/` and the run directory under `/data/` (`.csv`/`.json`/`.stl` only — anything else 404s). Two additive fields exist purely to support it: `manifest.csv`'s `runtime_seconds` column, and a new `run_meta.json` sidecar (`paradigm_mode`, written once per run) — neither is read by anything in the generation/evaluation pipeline itself, only by the viewer. Status classification (pass/near-threshold/fail/stub, drives grid card color and which cases count toward overview stats) lives entirely in the viewer's JS, not in Python — `success`/`origin_error_mm`/`axis_error_degrees` plus `run_meta.paradigm_mode` are the only inputs it needs. Stub-mode runs and harness-level failures (`failure_stage == "harness"`, no case directory written at all) are excluded from overview statistics since they aren't real algorithm performance.
+**Review viewer** (`viewer/`, served by `parable viewer`): a 3-level app (Run overview → Case grid → Case detail) with a tab per open run, pure client-side vanilla JS + Three.js. Two additive fields exist purely to support it: `manifest.csv`'s `runtime_seconds` column, and a `run_meta.json` sidecar (`paradigm_mode`, written once per run) — neither is read by anything in the generation/evaluation pipeline itself. Status classification (pass/near-threshold/fail/stub) lives entirely in the viewer's JS, not in Python. Stub-mode runs and harness-level failures (`failure_stage == "harness"`, no case directory written at all) are excluded from overview statistics since they aren't real algorithm performance.
+
+## Web backend (generation from the browser, local + hosted)
+
+Generation is triggerable from the browser as well as the CLI. One shared implementation, two transports, mirroring exactly how paradigm splits `io/devserver.py` (local) from `io/api.py` (hosted) over one `io/service.py`:
+
+- **`cli.py::run_config(cfg, on_progress=None, should_cancel=None) -> Path`** is the extracted core generate→perturb→paradigm→evaluate loop. `run()` (the CLI entrypoint, loads a YAML config) is now a thin wrapper around it. `on_progress(completed, total, case_id)` fires after every case; `should_cancel()` is polled once *before* each case starts (not mid-case — see the delete()/race note below). This is what lets a live job queue drive the exact same generation code the CLI does, without a YAML file on disk.
+- **`jobs.py::RunRegistry`** is the *only* place job queueing/progress/cancellation/deletion lives — both transports below wrap it unchanged; never re-implement any of this logic in either transport. One background worker thread drains an internal queue one job at a time (one generation at a time, everyone else queues — mirrors paradigm's single `asyncio.Lock()` compute-serialization). Bound to one `output_root` per registry instance (a directory of run subfolders, each containing `manifest.csv`/`run_meta.json`/`cases/*`).
+- **`viewer/server.py`** — local devserver (stdlib `http.server`, no new dependency). Serves the viewer app at `/`, a run's data at `/data/<run_id>/<path>` (**note the `<run_id>` segment** — this used to be a single fixed `/data/<path>` before multi-run support existed), and the API below at `/api/*`. `RunRegistry`'s `output_root` is `runs/` by default, or whatever `--run <path>`/`--config <path>` resolves to the *parent* of (those flags only pick which run opens as the first tab — the server still lists/generates against the whole `output_root`).
+- **`io/api.py`** — hosted FastAPI transport, mirrors `paradigm/paradigm/io/api.py`'s shape exactly: shared-secret auth (`X-Internal-Secret` header checked against `API_INTERNAL_SECRET` env var, `secrets.compare_digest`), CORS restricted to `ALLOWED_ORIGINS`, `docs_url=None`. Same `RunRegistry`, just FastAPI routing instead of stdlib `http.server`, and `output_root` is an ephemeral scratch directory (`PARABLE_RUNS_DIR` env var, defaults to a temp dir) instead of `runs/`.
+
+**API surface** (identical shape on both transports — local paths shown; `io/api.py` uses the same paths without the leading `/api` since it's a dedicated service, not sharing an origin with static files):
+
+| Local (`server.py`) | Hosted (`io/api.py`) | What |
+|---|---|---|
+| `GET /api/initial-run` | *(n/a — local-only concept)* | which run_id, if any, `--run`/`--config` resolved to open as the first tab |
+| `GET /api/runs` | `GET /runs` | list all runs (on-disk + in-flight), each `{run_id, status, completed, total, current_case, error, paradigm_mode, created_at}` |
+| `POST /api/runs` | `POST /runs` | body = partial `RunConfig` JSON (see `config.py`); enqueues, returns `{run_id}` immediately — **never blocks**, even for a multi-minute `mode="api"` run |
+| `GET /api/runs/<id>/status` | `GET /runs/<id>/status` | poll target for progress (the viewer polls every ~1.5s while queued/running) |
+| `POST /api/runs/<id>/cancel` | `POST /runs/<id>/cancel` | sets a flag `run_config()`'s `should_cancel()` picks up before the next case |
+| `DELETE /api/runs/<id>` | `DELETE /runs/<id>` | see the race note below before touching this |
+| `GET /api/runs/<id>/data/<path>` (i.e. `/data/<id>/<path>`) | `GET /runs/<id>/data/<path>` | `.csv`/`.json`/`.stl` only, path-containment checked — this is what the viewer's `fetch()`/`STLLoader` calls hit |
+
+**Hosted deployment**: its own Railway *service*, inside paradigm's existing Railway *project* — deliberately **not** merged into paradigm's own service. Paradigm's `/run` serializes all compute behind one global lock; parable generation can run many minutes (especially real `mode="api"` with pysdf), which would stall paradigm's live heatmap viewer for anyone using it concurrently if they shared a process. See `parable/README.md`'s "Hosted deployment" section for the exact Railway/Vercel setup steps (a few account-level clicks, not a from-scratch build — reuses paradigm's project-level `API_INTERNAL_SECRET`/`ALLOWED_ORIGINS` shared variables). `Dockerfile` installs `paradigm` from its monorepo GitHub subdirectory (`pip install "paradigm[sdf] @ git+...#subdirectory=06_Code/paralia/paradigm"`) rather than the local relative editable path used for dev, since this service's Docker build context is `parable/` alone — paradigm's own source isn't reachable from it.
+
+**On the Website side** (`Website/src/pages/api/parable/*.ts`): thin Clerk-gated proxies, same `X-Internal-Secret` pattern as `api/run.ts`/`api/ducky.ts` already use for paradigm — the browser never talks to the Railway service directly. `Website/src/pages/apps/parable.ts` injects `window.__PARABLE_HOSTED__ = true` into the served HTML (via a `wireViewerRoute` fetchRewrite keyed off the `<title>` tag); the viewer's `createBackendClient()` in `viewer/index.html` is the one seam that reads this flag and switches between hitting `/api/*`+`/data/<id>/...` (local) or `/api/parable/*` (hosted, Website-proxied) — everything else in the viewer is unaware which mode it's in. See `Website/CLAUDE.md` for the embedding/proxy pattern in more detail.
+
+**Ephemeral, ok to lose on restart, no per-user isolation** — deliberate, matching paradigm's own in-memory `_uploads` dict precedent, not a gap to silently "fix": no persistent volume, no database, and every authenticated user shares one pool of runs. A future move to real persistence or per-user scoping is a product decision, not a bug.
+
+**`RunRegistry.delete()`'s race with an in-flight worker** — `should_cancel()` is only checked *between* cases, so a naive delete (cancel flag + immediate `rmtree`) can have the worker finish its current case and write new files into the directory *after* it was "successfully" deleted, resurrecting a corrupt partial run. Fix: `delete()` sets the cancel flag, then — only if the job is actually `"running"` — blocks (bounded, 15s) on a per-job `threading.Event` the worker sets in a `finally` block when it fully exits, *before* attempting `rmtree`. Best-effort past that timeout (e.g. a single slow `mode="api"` case), not a hard guarantee. If you ever touch this method, re-verify with a rapid create+delete-while-running loop (a handful of iterations is enough to reproduce the race if it regresses) — it's exactly the kind of bug that looks fine on a single manual test and only shows up under load.
