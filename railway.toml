@@ -1,6 +1,12 @@
+# NOTE: this file's dockerfilePath is written assuming Railway's Root
+# Directory for this service is set to 06_Code/paralia (the parent of both
+# parable/ and paradigm/), not 06_Code/paralia/parable — see Dockerfile's
+# own trailing comment for why. Root Directory is a per-service dashboard
+# setting, not something this file controls; set it there.
+
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
+dockerfilePath = "parable/Dockerfile"
 
 [deploy]
 startCommand = "sh -c 'uvicorn parable.io.api:app --host 0.0.0.0 --port $PORT'"
