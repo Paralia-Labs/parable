@@ -42,13 +42,13 @@ flowchart TD
         K --> L["case.json, metrics.json,\nparadigm_result.json,\nmanifest.csv row"]
     end
 
-    subgraph Review["6 . Review — future, not built yet"]
-        L -.-> M["parable viewer:\nvariant-card gallery,\nread manifest.csv,\nfilter/sort"]
-        M -.-> N["spot failure clusters, e.g.\n'fails when rim tilt > 12°'"]
+    subgraph Review["6 . Review"]
+        L --> M["parable viewer:\nRun overview -> Case grid -> Case detail,\nvariant-card gallery, filter/sort"]
+        M --> N["spot failure clusters —\nlimited today to pose-only recipes\n(rotation/translation), since defect\ninjection isn't implemented yet"]
     end
 ```
 
-Boxes 1–5 are implemented and working today (rotation/translation/shape generation only). Boxes `Fx` and 6 are future work — see "Where this is headed" below — but the ground-truth and manifest shapes built now are meant to not need reworking when that lands.
+Boxes 1–6 are implemented and working today (rotation/translation/shape generation, plus the review viewer). Box `Fx` (defect injection beyond pose) is future work — see "Where this is headed" below — but the ground-truth and manifest shapes built now are meant to not need reworking when that lands.
 
 ## Layout
 
@@ -58,8 +58,8 @@ parable/
   README.md
   examples/
     basic_run.yaml
-  viewer/                    # outer "coming soon" placeholder page (Astro-served)
-    index.html
+  viewer/                    # the review viewer app (served by `parable viewer`)
+    index.html               #   3-level UI: Run overview -> Case grid -> Case detail
   parable/                   # the importable package
     cli.py                   # orchestrates one run: generate -> perturb -> run paradigm -> evaluate -> manifest
     config.py                # pydantic RunConfig — see "Configuration" below
@@ -79,7 +79,8 @@ parable/
     storage/
       io.py                  # write_json, append_manifest_row
     viewer/
-      README.md              # future viewer plan (not built yet)
+      README.md              # viewer usage + architecture notes
+      server.py              # stdlib static server backing `parable viewer`
 ```
 
 ## Configuration (`config.py::RunConfig`)
@@ -163,4 +164,4 @@ Parable's eventual scope is a full synthetic-data test bench for paradigm, descr
 
 - **Defect injection**: named, parameterized perturbation families beyond pose — mesh-integrity defects (holes, non-manifold edges, self-intersections, orphan fragments), scan-boundary defects (jagged/tilted proximal rim, missing bands), and point-cloud/SDF defects (noise, outliers, decimation). Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable.
 - **Per-stage evaluation**: today's metrics are origin/axis error only. The plan is to score each of paradigm's pipeline stages independently (alignment residuals, cap/proximal-detection correctness, cut-plane quality, watertightness, SDF sign correctness) instead of one pass/fail number.
-- **Review UI**: a variant-card gallery in the parable viewer (thumbnail, seed, defect recipe, per-stage pass/fail) with filters and sorting to find failure *clusters* — not just individual failing cases.
+- **Review UI** (built — see `viewer/`): the current version's card grid, thumbnails, and filters cover pose-only recipes (seed, rotation, translation) and one pass/fail number. Per-stage pass/fail and defect recipes will slot into the same grid once the two items above land — the card/filter/sort machinery isn't expected to need reworking, just more columns to filter on.

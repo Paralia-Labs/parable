@@ -11,6 +11,7 @@ from parable.runners.paradigm_adapter import run_paradigm
 from parable.evaluation.metrics import evaluate_pose_recovery
 from parable.storage.io import write_json, append_manifest_row
 from parable.types import CasePaths, GroundTruth, SyntheticCase
+from parable.viewer.server import serve as serve_viewer
 
 
 def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CasePaths:
@@ -71,6 +72,7 @@ def _run_one_case(run_dir: Path, case_id: str, shape_seed: int, pose_seed: int, 
         "origin_error_mm": metrics["origin_error_mm"],
         "axis_error_degrees": metrics["axis_error_degrees"],
         "failure_stage": metrics["failure_stage"],
+        "runtime_seconds": metrics["runtime_seconds"],
     }
 
 
@@ -79,6 +81,16 @@ def run(config_path: Path) -> None:
     run_dir = cfg.output_root / cfg.run_id
     manifest_path = run_dir / "manifest.csv"
     master_rng = np.random.default_rng(cfg.base_seed)
+
+    # Run-level metadata the viewer needs up front (e.g. whether every case in
+    # this run used a fake paradigm result) that doesn't belong as a per-case
+    # manifest column, since it's the same value for every row in one run.
+    write_json(run_dir / "run_meta.json", {
+        "run_id": cfg.run_id,
+        "paradigm_mode": cfg.paradigm.mode,
+        "num_cases": cfg.num_cases,
+        "base_seed": cfg.base_seed,
+    })
 
     for idx in range(cfg.num_cases):
         case_id = f"case_{idx + 1:06d}"
@@ -101,6 +113,7 @@ def run(config_path: Path) -> None:
                 "origin_error_mm": None,
                 "axis_error_degrees": None,
                 "failure_stage": "harness",
+                "runtime_seconds": None,
             }
             print(f"{case_id}: harness error: {exc}")
 
@@ -110,15 +123,33 @@ def run(config_path: Path) -> None:
     print(f"Manifest: {manifest_path}")
 
 
+def viewer(run_dir: Path | None, config_path: Path | None, host: str, port: int) -> None:
+    if config_path is not None:
+        cfg = load_config(config_path)
+        run_dir = cfg.output_root / cfg.run_id
+    serve_viewer(run_dir, host=host, port=port)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="parable")
     sub = parser.add_subparsers(dest="command", required=True)
+
     run_parser = sub.add_parser("run")
     run_parser.add_argument("--config", type=Path, required=True)
+
+    viewer_parser = sub.add_parser("viewer")
+    viewer_group = viewer_parser.add_mutually_exclusive_group(required=True)
+    viewer_group.add_argument("--run", type=Path, help="run directory, e.g. runs/dev_run")
+    viewer_group.add_argument("--config", type=Path, help="the config used to generate the run")
+    viewer_parser.add_argument("--host", default="127.0.0.1")
+    viewer_parser.add_argument("--port", type=int, default=8801)
+
     args = parser.parse_args()
 
     if args.command == "run":
         run(args.config)
+    elif args.command == "viewer":
+        viewer(args.run, args.config, args.host, args.port)
 
 
 if __name__ == "__main__":

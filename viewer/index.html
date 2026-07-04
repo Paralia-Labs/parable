@@ -4,40 +4,60 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>para.ble · test range</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js"
+}}
+</script>
 <!-- Brand tokens: SYS-2026_CONTENT_SYSTEM/06_Code/tokens/brands/paralia.json
      Loaded via submodule at 06_Code/content-system. Run `git submodule update --remote` to pull updates. -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="../../../content-system/06_Code/tokens/brands/compiled/paralia.css">
-<link rel="stylesheet" href="../../../content-system/06_Code/tokens/brands/compiled/paralia-components.css">
-<link rel="stylesheet" href="../../../content-system/06_Code/components/components.css">
-<link rel="stylesheet" href="../../../content-system/06_Code/components/app-chrome.css">
-<script type="module" src="../../../content-system/06_Code/components/app-header.js"></script>
-<script type="module" src="../../../content-system/06_Code/components/theme-toggle.js"></script>
+<link rel="stylesheet" href="/content-system/06_Code/tokens/brands/compiled/paralia.css">
+<link rel="stylesheet" href="/content-system/06_Code/tokens/brands/compiled/paralia-components.css">
+<link rel="stylesheet" href="/content-system/06_Code/components/components.css">
+<link rel="stylesheet" href="/content-system/06_Code/components/chip-toggle.css">
+<link rel="stylesheet" href="/content-system/06_Code/components/labeled-slider.css">
+<link rel="stylesheet" href="/content-system/06_Code/components/variant-card.css">
+<link rel="stylesheet" href="/content-system/06_Code/components/app-chrome.css">
+<script type="module" src="/content-system/06_Code/components/chip-toggle.js"></script>
+<script type="module" src="/content-system/06_Code/components/labeled-slider.js"></script>
+<script type="module" src="/content-system/06_Code/components/app-header.js"></script>
+<script type="module" src="/content-system/06_Code/components/theme-toggle.js"></script>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); }
   body {
     font-family: var(--font-mono);
     display: grid;
-    grid-template-columns: 312px 1fr;
+    grid-template-columns: 320px 1fr;
     grid-template-rows: 1fr;
     height: 100vh;
     overflow: hidden;
   }
 
-  /* ---------- Left rail ---------- */
+  /* ---------- Left rail: controls ---------- */
   aside {
     background: var(--color-panel);
     border-right: 1px solid var(--color-rule);
     padding: 22px 20px;
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: 18px;
     overflow-y: auto;
   }
   body.light aside { border-top: 3px solid var(--color-accent); }
+
+  .rail-section { display: flex; flex-direction: column; gap: 10px; }
+  .rail-section[hidden] { display: none; }
+  .rail-heading {
+    font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--color-ink-faint);
+  }
+  .rail-note { font-size: 11px; color: var(--color-ink-faint); line-height: 1.5; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .slider-pair { display: flex; flex-direction: column; gap: 4px; }
 
   .footnote {
     margin-top: auto;
@@ -46,45 +66,942 @@
     line-height: 1.5;
   }
 
-  /* ---------- Main panel ---------- */
+  /* ---------- Main panel: visuals ---------- */
   main {
     position: relative;   /* required: theme-toggle positions absolute against this */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-rule);
+    overflow-y: auto;
+    padding: 24px;
   }
-  .coming-soon {
-    text-align: center;
-    color: var(--color-ink-faint);
-    font-size: 13px;
-    letter-spacing: .06em;
+  .view { display: flex; flex-direction: column; gap: 20px; }
+  .view[hidden] { display: none; }
+
+  /* ---- Overview ---- */
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+  .stat-value { font-size: 22px; font-family: var(--font-display-2); color: var(--color-text); }
+  .stat-label { font-size: 11px; color: var(--color-ink-faint); margin-top: 4px; }
+  .worst-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .worst-list li a {
+    display: flex; justify-content: space-between; gap: 10px;
+    padding: 6px 8px; border-radius: var(--radius-sm); text-decoration: none;
+    color: var(--color-text); font-size: 12px;
   }
-  .coming-soon .big {
-    display: block;
-    font-family: var(--font-display-2);
-    font-size: 22px;
-    letter-spacing: .1em;
-    color: var(--color-muted);
-    margin-bottom: 10px;
+  .worst-list li a:hover { background: var(--color-panel-2); }
+  .worst-list .val { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+  .histogram { display: flex; align-items: flex-end; gap: 6px; height: 140px; padding-top: 20px; position: relative; }
+  .histogram .bar-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; flex: 1; height: 100%; gap: 6px; }
+  .histogram .bar {
+    width: 100%; max-width: 24px; background: var(--color-accent);
+    border-radius: 4px 4px 0 0; position: relative; cursor: default;
   }
+  .histogram .bar-label { font-size: 10px; color: var(--color-ink-faint); text-align: center; word-break: break-word; }
+  .histogram .baseline { border-top: 1px solid var(--color-rule); }
+  .chart-tooltip {
+    position: fixed; pointer-events: none; background: var(--color-panel-2);
+    border: 1px solid var(--color-rule); border-radius: var(--radius-sm);
+    padding: 4px 8px; font-size: 11px; color: var(--color-text); z-index: 20;
+    display: none;
+  }
+  .empty-note { color: var(--color-ink-faint); font-size: 12px; }
+
+  /* ---- Grid ---- */
+  .grid-summary { font-size: 12px; color: var(--color-ink-faint); }
+  .cs-variant-card__thumb .placeholder {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 100%; color: var(--color-ink-faint); font-size: 10px;
+  }
+
+  /* ---- Detail ---- */
+  .detail-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .detail-header h2 { font-size: 16px; margin: 0; font-family: var(--font-display-2); }
+  #detail-viewport {
+    position: relative; width: 100%; aspect-ratio: 16/9; max-height: 60vh;
+    background: var(--color-panel-2); border: 1px solid var(--color-rule); border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  #detail-viewport canvas { display: block; width: 100%; height: 100%; }
+  .legend { position: absolute; bottom: 10px; left: 10px; display: flex; gap: 14px; font-size: 11px; background: rgba(0,0,0,.5); color: #fff; padding: 6px 10px; border-radius: var(--radius-sm); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .detail-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .detail-sections h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--color-ink-faint); margin: 0 0 10px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; }
+  .kv dt { color: var(--color-muted); }
+  .kv dd { margin: 0; color: var(--color-text); word-break: break-word; }
+  .pca-list { font-size: 10px; color: var(--color-muted); overflow-x: auto; white-space: nowrap; }
+  pre.raw { font-size: 10px; color: var(--color-muted); overflow-x: auto; max-height: 160px; }
 </style>
 </head>
 <body>
   <aside>
     <app-header app-title="para.ble" app-subtitle="test range" logo-src="public/Parable_Icon.svg"></app-header>
 
+    <!-- Overview controls -->
+    <div class="rail-section" id="controls-overview">
+      <div class="rail-note">
+        Batch health for this run. Adjust pass/near-threshold cutoffs from the case grid.
+      </div>
+      <button class="cs-btn cs-btn--primary" id="btn-goto-grid">View case grid →</button>
+    </div>
+
+    <!-- Grid controls -->
+    <div class="rail-section" id="controls-grid" hidden>
+      <div class="rail-heading">Status</div>
+      <div class="chip-row" id="status-chips">
+        <chip-toggle data-key="pass" data-on>pass</chip-toggle>
+        <chip-toggle data-key="near" data-on>near</chip-toggle>
+        <chip-toggle data-key="fail" data-on>fail</chip-toggle>
+        <chip-toggle data-key="stub" data-on>stub</chip-toggle>
+      </div>
+
+      <div class="rail-heading">Pass / near-threshold cutoffs</div>
+      <div class="slider-pair">
+        <labeled-slider name="origin-pass-max" label="Origin error pass max (mm)" min="0" max="50" step="0.5" value="5" decimals="1"></labeled-slider>
+        <labeled-slider name="origin-fail-min" label="Origin error fail min (mm)" min="0" max="100" step="0.5" value="15" decimals="1"></labeled-slider>
+        <labeled-slider name="axis-pass-max" label="Axis error pass max (°)" min="0" max="50" step="0.5" value="5" decimals="1"></labeled-slider>
+        <labeled-slider name="axis-fail-min" label="Axis error fail min (°)" min="0" max="100" step="0.5" value="15" decimals="1"></labeled-slider>
+      </div>
+
+      <div class="rail-heading">Range filters</div>
+      <div class="slider-pair">
+        <labeled-slider name="rotation-min" label="Rotation min (°)" min="0" max="30" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="rotation-max" label="Rotation max (°)" min="0" max="30" step="0.5" value="30" decimals="1"></labeled-slider>
+        <labeled-slider name="translation-min" label="Translation min (mm)" min="0" max="100" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="translation-max" label="Translation max (mm)" min="0" max="100" step="0.5" value="100" decimals="1"></labeled-slider>
+      </div>
+
+      <div class="rail-heading">Failure stage</div>
+      <label class="cs-input-group">
+        <select class="cs-select" id="failure-stage-select">
+          <option value="">All</option>
+        </select>
+      </label>
+
+      <div class="rail-heading">Sort</div>
+      <label class="cs-input-group">
+        <select class="cs-select" id="sort-select">
+          <option value="worst_origin">Worst origin error</option>
+          <option value="worst_axis">Worst axis error</option>
+          <option value="largest_rotation">Largest rotation</option>
+          <option value="largest_translation">Largest translation</option>
+          <option value="runtime">Runtime (slowest first)</option>
+          <option value="case_id">Case ID</option>
+        </select>
+      </label>
+
+      <div class="grid-summary" id="grid-summary"></div>
+    </div>
+
+    <!-- Detail controls -->
+    <div class="rail-section" id="controls-detail" hidden>
+      <button class="cs-btn cs-btn--secondary" id="btn-back-to-grid">← Back to grid</button>
+      <div class="chip-row">
+        <button class="cs-btn cs-btn--ghost" id="btn-prev-case">← prev</button>
+        <button class="cs-btn cs-btn--ghost" id="btn-next-case">next →</button>
+      </div>
+      <chip-toggle data-key="overlay" data-on id="overlay-toggle">show GT/recovered overlay</chip-toggle>
+    </div>
+
     <div class="footnote">
-      Parable is a synthetic prosthetic scan data generator for the Paralia suite. Planned tool — coming soon.
+      Parable is a synthetic prosthetic scan data generator and evaluation harness for paradigm.
+      This viewer reviews a completed run — regenerate with <code>parable run --config &lt;path&gt;</code>,
+      then reopen with <code>parable viewer</code>.
     </div>
   </aside>
 
   <main>
-    <div class="coming-soon">
-      <span class="big">coming soon</span>
-      synthetic scan data generation is not yet implemented
+    <!-- ============ Run overview ============ -->
+    <div class="view" id="view-overview">
+      <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Run overview</h2>
+      <div class="stat-grid" id="overview-stats"></div>
+      <div>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Failure-stage histogram</h3>
+        <div class="histogram" id="failure-histogram"></div>
+      </div>
+      <div class="stat-grid">
+        <div>
+          <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Worst by origin error</h3>
+          <ul class="worst-list" id="worst-origin"></ul>
+        </div>
+        <div>
+          <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Worst by axis error</h3>
+          <ul class="worst-list" id="worst-axis"></ul>
+        </div>
+      </div>
     </div>
+
+    <!-- ============ Case grid ============ -->
+    <div class="view" id="view-grid" hidden>
+      <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Case grid</h2>
+      <div class="cs-variant-grid" id="case-grid"></div>
+    </div>
+
+    <!-- ============ Case detail ============ -->
+    <div class="view" id="view-detail" hidden>
+      <div class="detail-header">
+        <h2 id="detail-case-id"></h2>
+        <span id="detail-status-badge"></span>
+      </div>
+      <div id="detail-viewport">
+        <div class="legend">
+          <span><span class="dot" style="background:#4fd6a0"></span>ground truth</span>
+          <span><span class="dot" style="background:#ff7a45"></span>recovered</span>
+        </div>
+      </div>
+      <div class="detail-sections" id="detail-sections"></div>
+    </div>
+
     <theme-toggle></theme-toggle>
+    <div class="chart-tooltip" id="chart-tooltip"></div>
   </main>
+
+<script type="module">
+import * as THREE from "three";
+import { STLLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/STLLoader.js";
+
+/* ==========================================================================
+   Data load, parse, classify
+   ========================================================================== */
+
+// Quote-aware CSV parser. Necessary because `translation_mm` is written as a
+// bracketed, comma-separated vector inside one cell (e.g. "[12.3, -4.5, 6.7]"),
+// which Python's csv.DictWriter correctly RFC-4180-quotes on the write side —
+// a naive split(',') would incorrectly split inside that quoted field.
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += c;
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ",") {
+      row.push(field); field = "";
+    } else if (c === "\r") {
+      // skip
+    } else if (c === "\n") {
+      row.push(field); rows.push(row); row = []; field = "";
+    } else {
+      field += c;
+    }
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  if (rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "") rows.pop();
+  const headers = rows.shift() || [];
+  return { headers, rows };
+}
+
+// translation_mm's inner vector is safe to split on ',' directly — its three
+// numeric components never contain commas or quotes themselves.
+function parseTranslationVector(cell) {
+  if (!cell) return null;
+  const inner = cell.trim().replace(/^\[/, "").replace(/\]$/, "");
+  if (!inner) return null;
+  return inner.split(",").map(s => parseFloat(s.trim()));
+}
+
+function normalizeRow(headers, cells) {
+  const obj = {};
+  headers.forEach((h, i) => { obj[h] = cells[i]; });
+  const num = v => (v === "" || v === undefined) ? null : parseFloat(v);
+  const vec = parseTranslationVector(obj.translation_mm);
+  return {
+    case_id: obj.case_id,
+    shape_seed: parseInt(obj.shape_seed, 10),
+    pose_seed: parseInt(obj.pose_seed, 10),
+    rotation_degrees: num(obj.rotation_degrees),
+    translation_mm: vec,
+    translation_mm_magnitude: vec ? Math.hypot(vec[0], vec[1], vec[2]) : null,
+    // csv.DictWriter writes Python bools as the literal strings "True"/"False".
+    success: obj.success === "True",
+    origin_error_mm: num(obj.origin_error_mm),
+    axis_error_degrees: num(obj.axis_error_degrees),
+    failure_stage: obj.failure_stage === "" ? null : obj.failure_stage,
+    runtime_seconds: num(obj.runtime_seconds),
+  };
+}
+
+// Status classification. GRAY (stub) takes precedence over everything else
+// since a stub-mode result is a fabricated placeholder, not a real outcome.
+// RED is reserved strictly for success===false (a real pipeline failure) —
+// a "success" case whose error exceeds even the fail-min slider still has no
+// 5th bucket in this design; it folds into YELLOW alongside true near-
+// threshold cases (the fail-min slider is a visual/informational upper edge
+// of that band, not a second cut line).
+function classifyStatus(row, thresholds, runMeta) {
+  if ((runMeta && runMeta.paradigm_mode === "stub") || row.failure_stage === "harness") return "stub";
+  if (!row.success) return "fail";
+  const overOrigin = row.origin_error_mm !== null && row.origin_error_mm >= thresholds.originPassMax;
+  const overAxis = row.axis_error_degrees !== null && row.axis_error_degrees >= thresholds.axisPassMax;
+  return (overOrigin || overAxis) ? "near" : "pass";
+}
+
+function percentile(sortedArr, p) {
+  if (!sortedArr.length) return null;
+  const idx = (p / 100) * (sortedArr.length - 1);
+  const lo = Math.floor(idx), hi = Math.ceil(idx);
+  if (lo === hi) return sortedArr[lo];
+  return sortedArr[lo] + (sortedArr[hi] - sortedArr[lo]) * (idx - lo);
+}
+const median = arr => percentile(arr, 50);
+const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : v.toFixed(d);
+
+/* ==========================================================================
+   Shared Three.js mesh helpers (used by both grid thumbnails and case detail)
+   ========================================================================== */
+
+const stlLoader = new STLLoader();
+
+async function loadSTL(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`fetch failed: ${url} (${res.status})`);
+  const buf = await res.arrayBuffer();
+  return stlLoader.parse(buf);
+}
+
+function computeFit(geometry) {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const center = new THREE.Vector3(); box.getCenter(center);
+  const size = new THREE.Vector3(); box.getSize(size);
+  return { center, radius: Math.max(1, size.length() / 2) };
+}
+
+// Short-lived offscreen render → static data URL, then fully disposed —
+// keeps concurrent live WebGL contexts from accumulating as the grid scrolls
+// (browsers cap how many can exist at once).
+function renderThumbnailDataURL(geometry, isLight, size = 256) {
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(size, size, false);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(isLight ? 0xf5f7fa : 0x0b0e15);
+
+  const { center, radius } = computeFit(geometry);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, radius * 30);
+  camera.up.set(0, 0, 1);
+  const dist = radius / Math.tan(Math.PI / 8) * 1.4;
+  camera.position.set(center.x + dist * 0.55, center.y + dist * 0.85, center.z + dist * 0.5);
+  camera.lookAt(center);
+
+  scene.add(new THREE.AmbientLight(0xffffff, isLight ? 1.3 : 1.0));
+  const key = new THREE.DirectionalLight(0xffffff, 0.9);
+  key.position.copy(camera.position);
+  scene.add(key);
+
+  const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
+  const mesh = new THREE.Mesh(geometry, material);
+  scene.add(mesh);
+
+  renderer.render(scene, camera);
+  const dataUrl = canvas.toDataURL("image/png");
+
+  material.dispose();
+  renderer.dispose();
+  return dataUrl;
+}
+
+// Minimal hand-rolled orbit controls (mirrors paradigm/viewer's pattern — no
+// extra CDN dependency for OrbitControls).
+function makeOrbit(camera, dom, target) {
+  let az = 0.7, pol = 1.15, rad = 240;
+  let dragging = false, px = 0, py = 0;
+  const apply = () => {
+    camera.position.set(
+      target.x + rad * Math.sin(pol) * Math.cos(az),
+      target.y + rad * Math.sin(pol) * Math.sin(az),
+      target.z + rad * Math.cos(pol)
+    );
+    camera.lookAt(target);
+  };
+  dom.addEventListener("mousedown", e => { dragging = true; px = e.clientX; py = e.clientY; });
+  window.addEventListener("mouseup", () => dragging = false);
+  window.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    az -= (e.clientX - px) * 0.008;
+    pol = Math.max(0.15, Math.min(Math.PI - 0.15, pol - (e.clientY - py) * 0.008));
+    px = e.clientX; py = e.clientY; apply();
+  });
+  dom.addEventListener("wheel", e => {
+    e.preventDefault();
+    rad = Math.max(10, Math.min(5000, rad * (1 + Math.sign(e.deltaY) * 0.08)));
+    apply();
+  }, { passive: false });
+  apply();
+  return {
+    fitTo(center, radius) {
+      target.copy(center);
+      rad = Math.max(10, radius / Math.tan(Math.PI / 8) * 1.6);
+      apply();
+    },
+  };
+}
+
+function addAxisMarker(scene, origin, axis, color, length) {
+  const originVec = new THREE.Vector3(...origin);
+  const dirVec = new THREE.Vector3(...axis);
+  if (dirVec.lengthSq() === 0) dirVec.set(0, 0, 1); else dirVec.normalize();
+  // Sized purely as a fraction of `length` (itself derived from the mesh's
+  // own bounding radius) — no absolute floor, since these meshes' absolute
+  // coordinate scale varies (OpenLimbTT's reconstruction is meter-scale, so
+  // an absolute floor sized for a "normal" hundreds-of-units mesh would
+  // dwarf and hide a mesh whose whole bounding radius is only ~1 unit).
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(length * 0.05, 16, 12),
+    new THREE.MeshBasicMaterial({ color })
+  );
+  sphere.position.copy(originVec);
+  scene.add(sphere);
+  const arrow = new THREE.ArrowHelper(dirVec, originVec, length, color, length * 0.18, length * 0.09);
+  scene.add(arrow);
+  return [sphere, arrow];
+}
+
+/* ==========================================================================
+   Global state
+   ========================================================================== */
+
+let allRows = [];
+let runMeta = { paradigm_mode: null };
+let currentView = "overview";
+let currentCaseId = null;
+let visibleCaseIds = [];         // the grid's current filtered+sorted order, for detail prev/next
+const detailCache = new Map();   // case_id -> {case, metrics, paradigmResult} | "unavailable"
+
+const thresholds = { originPassMax: 5, originFailMin: 15, axisPassMax: 5, axisFailMin: 15 };
+const filters = {
+  status: new Set(["pass", "near", "fail", "stub"]),
+  rotationMin: 0, rotationMax: 30,
+  translationMin: 0, translationMax: 100,
+  failureStage: "",
+};
+let sortKey = "worst_origin";
+
+const themeToggleEl = document.querySelector("theme-toggle");
+const isLightTheme = () => themeToggleEl.theme === "light";
+
+/* ==========================================================================
+   Data load
+   ========================================================================== */
+
+async function loadData() {
+  const [manifestText, metaJson] = await Promise.all([
+    fetch("/data/manifest.csv").then(r => r.text()),
+    fetch("/data/run_meta.json").then(r => r.ok ? r.json() : { paradigm_mode: null }).catch(() => ({ paradigm_mode: null })),
+  ]);
+  runMeta = metaJson;
+  const { headers, rows } = parseCsv(manifestText);
+  allRows = rows.map(cells => normalizeRow(headers, cells));
+
+  // Derive slider bounds from actual data instead of hardcoding them.
+  const rotations = allRows.map(r => r.rotation_degrees).filter(v => v !== null);
+  const translations = allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
+  if (rotations.length) {
+    filters.rotationMin = Math.min(...rotations); filters.rotationMax = Math.max(...rotations);
+    setSlider("rotation-min", Math.min(...rotations), Math.max(...rotations), filters.rotationMin);
+    setSlider("rotation-max", Math.min(...rotations), Math.max(...rotations), filters.rotationMax);
+  }
+  if (translations.length) {
+    filters.translationMin = Math.min(...translations); filters.translationMax = Math.max(...translations);
+    setSlider("translation-min", Math.min(...translations), Math.max(...translations), filters.translationMin);
+    setSlider("translation-max", Math.min(...translations), Math.max(...translations), filters.translationMax);
+  }
+
+  const stages = [...new Set(allRows.map(r => r.failure_stage).filter(Boolean))].sort();
+  const sel = document.getElementById("failure-stage-select");
+  for (const s of stages) {
+    const opt = document.createElement("option");
+    opt.value = s; opt.textContent = s;
+    sel.appendChild(opt);
+  }
+}
+
+function setSlider(name, min, max, value) {
+  const el = document.querySelector(`labeled-slider[name="${name}"]`);
+  // .configure() lands in the content-system submodule via a separate PR the
+  // user merges manually — guard so an unmerged submodule doesn't break the
+  // rest of the viewer, it just keeps the hardcoded default range/value.
+  if (!el || typeof el.configure !== "function") return;
+  el.configure({ min, max, value });
+}
+
+/* ==========================================================================
+   Filtering / sorting
+   ========================================================================== */
+
+function classifiedRows() {
+  return allRows.map(row => ({ row, status: classifyStatus(row, thresholds, runMeta) }));
+}
+
+function applyFilters(classified) {
+  return classified.filter(({ row, status }) => {
+    if (!filters.status.has(status)) return false;
+    if (row.rotation_degrees !== null) {
+      const abs = Math.abs(row.rotation_degrees);
+      if (abs < filters.rotationMin || abs > filters.rotationMax) return false;
+    }
+    if (row.translation_mm_magnitude !== null &&
+        (row.translation_mm_magnitude < filters.translationMin || row.translation_mm_magnitude > filters.translationMax)) {
+      return false;
+    }
+    if (filters.failureStage && row.failure_stage !== filters.failureStage) return false;
+    return true;
+  });
+}
+
+function applySort(classified) {
+  const withNullsLast = (getVal, desc = true) => (a, b) => {
+    const va = getVal(a.row), vb = getVal(b.row);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    return desc ? vb - va : va - vb;
+  };
+  const comparators = {
+    worst_origin: withNullsLast(r => r.origin_error_mm),
+    worst_axis: withNullsLast(r => r.axis_error_degrees),
+    largest_rotation: withNullsLast(r => r.rotation_degrees === null ? null : Math.abs(r.rotation_degrees)),
+    largest_translation: withNullsLast(r => r.translation_mm_magnitude),
+    runtime: withNullsLast(r => r.runtime_seconds),
+    case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
+  };
+  return [...classified].sort(comparators[sortKey] || comparators.worst_origin);
+}
+
+function currentGridRows() {
+  return applySort(applyFilters(classifiedRows()));
+}
+
+/* ==========================================================================
+   View: Run overview
+   ========================================================================== */
+
+function renderOverview() {
+  const classified = classifiedRows();
+  const real = classified.filter(({ status }) => status !== "stub");
+  const total = allRows.length;
+  const counts = { pass: 0, near: 0, fail: 0, stub: 0 };
+  for (const { status } of classified) counts[status]++;
+
+  const origins = real.map(({ row }) => row.origin_error_mm).filter(v => v !== null).sort((a, b) => a - b);
+  const axes = real.map(({ row }) => row.axis_error_degrees).filter(v => v !== null).sort((a, b) => a - b);
+
+  const statEl = document.getElementById("overview-stats");
+  statEl.innerHTML = "";
+  const stat = (label, value) => {
+    const div = document.createElement("div");
+    div.className = "cs-card";
+    div.innerHTML = `<div class="stat-value">${value}</div><div class="stat-label">${label}</div>`;
+    statEl.appendChild(div);
+  };
+  stat("Total cases", total);
+  stat("Pass rate", total ? `${Math.round(100 * counts.pass / total)}%` : "—");
+  stat("Status breakdown", `${counts.pass}✓ ${counts.near}~ ${counts.fail}✗ ${counts.stub}◌`);
+  stat("Median origin error (mm)", fmt(median(origins)));
+  stat("p95 origin error (mm)", fmt(percentile(origins, 95)));
+  stat("Median axis error (°)", fmt(median(axes)));
+  stat("p95 axis error (°)", fmt(percentile(axes, 95)));
+  if (counts.stub) stat("Stub cases (excluded from stats)", counts.stub);
+
+  renderFailureHistogram(real);
+  renderWorstList("worst-origin", real, "origin_error_mm", "mm");
+  renderWorstList("worst-axis", real, "axis_error_degrees", "°");
+}
+
+function renderFailureHistogram(real) {
+  const el = document.getElementById("failure-histogram");
+  el.innerHTML = "";
+  const failed = real.filter(({ row, status }) => status === "fail" && row.failure_stage);
+  const byStage = {};
+  for (const { row } of failed) byStage[row.failure_stage] = (byStage[row.failure_stage] || 0) + 1;
+  const entries = Object.entries(byStage).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) {
+    el.innerHTML = `<div class="empty-note">No non-stub, non-harness failures in this run.</div>`;
+    return;
+  }
+  const max = Math.max(...entries.map(([, c]) => c));
+  const tooltip = document.getElementById("chart-tooltip");
+  for (const [stage, count] of entries) {
+    const col = document.createElement("div");
+    col.className = "bar-col";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.style.height = `${Math.max(4, (count / max) * 100)}%`;
+    bar.addEventListener("mousemove", e => {
+      tooltip.style.display = "block";
+      tooltip.style.left = `${e.clientX + 12}px`;
+      tooltip.style.top = `${e.clientY + 12}px`;
+      tooltip.textContent = `${stage}: ${count}`;
+    });
+    bar.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    const label = document.createElement("div");
+    label.className = "bar-label";
+    label.textContent = stage;
+    col.appendChild(bar);
+    col.appendChild(label);
+    el.appendChild(col);
+  }
+}
+
+function renderWorstList(elId, real, field, unit) {
+  const el = document.getElementById(elId);
+  el.innerHTML = "";
+  const ranked = real
+    .filter(({ row }) => row[field] !== null)
+    .sort((a, b) => b.row[field] - a.row[field])
+    .slice(0, 5);
+  if (!ranked.length) {
+    el.innerHTML = `<li class="empty-note">No data.</li>`;
+    return;
+  }
+  for (const { row } of ranked) {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = `#case/${row.case_id}`;
+    a.innerHTML = `<span>${row.case_id}</span><span class="val">${fmt(row[field])}${unit}</span>`;
+    li.appendChild(a);
+    el.appendChild(li);
+  }
+}
+
+/* ==========================================================================
+   View: Case grid
+   ========================================================================== */
+
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const card = entry.target;
+    thumbObserver.unobserve(card);
+    renderCardThumbnail(card);
+  }
+}, { root: null, rootMargin: "200px" });
+
+async function renderCardThumbnail(card) {
+  const caseId = card.dataset.caseId;
+  const thumbEl = card.querySelector(".cs-variant-card__thumb");
+  try {
+    const geometry = await loadSTL(`/data/cases/${caseId}/perturbed_mesh.stl`);
+    const dataUrl = renderThumbnailDataURL(geometry, isLightTheme());
+    geometry.dispose();
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    img.alt = caseId;
+    const placeholder = thumbEl.querySelector(".placeholder");
+    if (placeholder) placeholder.remove();
+    thumbEl.prepend(img);
+  } catch (e) {
+    const placeholder = thumbEl.querySelector(".placeholder");
+    if (placeholder) placeholder.textContent = "no mesh";
+  }
+}
+
+function renderGrid() {
+  visibleCaseIds = currentGridRows().map(({ row }) => row.case_id);
+  const gridEl = document.getElementById("case-grid");
+  gridEl.innerHTML = "";
+  document.getElementById("grid-summary").textContent =
+    `${visibleCaseIds.length} of ${allRows.length} cases shown`;
+
+  if (!visibleCaseIds.length) {
+    gridEl.innerHTML = `<div class="empty-note">No cases match the current filters.</div>`;
+    return;
+  }
+
+  for (const { row, status } of currentGridRows()) {
+    const card = document.createElement("div");
+    card.className = "cs-variant-card";
+    card.dataset.status = status;
+    card.dataset.caseId = row.case_id;
+
+    const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
+    const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
+
+    card.innerHTML = `
+      <div class="cs-variant-card__thumb">
+        <div class="placeholder">rendering…</div>
+        <div class="cs-variant-card__hover-detail">
+          <span>${row.case_id}</span>
+          <span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>
+          <span>origin error: ${fmt(row.origin_error_mm)}mm</span>
+          <span>axis error: ${fmt(row.axis_error_degrees)}°</span>
+          <span>rotation: ${fmt(row.rotation_degrees)}°</span>
+          <span>translation: ${fmt(row.translation_mm_magnitude)}mm</span>
+          ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
+        </div>
+      </div>
+      <div class="cs-variant-card__meta">
+        <span class="cs-variant-card__id">${row.case_id}</span>
+        <span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>
+        ${row.failure_stage ? `<span class="cs-badge cs-badge--neutral">${row.failure_stage}</span>` : ""}
+      </div>
+    `;
+    card.addEventListener("click", () => navigateTo("detail", row.case_id));
+    gridEl.appendChild(card);
+    thumbObserver.observe(card);
+  }
+}
+
+/* ==========================================================================
+   View: Case detail
+   ========================================================================== */
+
+let detailScene = null, detailCamera = null, detailRenderer = null, detailOrbit = null;
+let detailMeshGroup = null, detailMarkerGroup = null;
+
+function ensureDetailScene() {
+  if (detailScene) return;
+  const container = document.getElementById("detail-viewport");
+  const canvas = document.createElement("canvas");
+  container.appendChild(canvas);
+  detailRenderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  detailRenderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  detailScene = new THREE.Scene();
+  detailCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 10000);
+  detailCamera.up.set(0, 0, 1);
+  const target = new THREE.Vector3(0, 0, 0);
+  detailOrbit = makeOrbit(detailCamera, canvas, target);
+  detailScene.add(new THREE.AmbientLight(0xffffff, 1.1));
+  const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(1, 1.5, 2); detailScene.add(key);
+
+  const applyBg = () => { detailScene.background = new THREE.Color(isLightTheme() ? 0xf5f7fa : 0x0b0e15); };
+  applyBg();
+  themeToggleEl.addEventListener("theme-change", applyBg);
+
+  function resize() {
+    const w = container.clientWidth, h = container.clientHeight;
+    detailRenderer.setSize(w, h, false);
+    detailCamera.aspect = w / Math.max(1, h);
+    detailCamera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(container);
+  resize();
+
+  (function animate() {
+    requestAnimationFrame(animate);
+    detailRenderer.render(detailScene, detailCamera);
+  })();
+}
+
+async function renderDetail(caseId) {
+  ensureDetailScene();
+  document.getElementById("detail-case-id").textContent = caseId;
+  const row = allRows.find(r => r.case_id === caseId);
+  const status = row ? classifyStatus(row, thresholds, runMeta) : "stub";
+  const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
+  const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
+  document.getElementById("detail-status-badge").innerHTML = `<span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>`;
+
+  if (detailMeshGroup) { detailScene.remove(detailMeshGroup); detailMeshGroup = null; }
+  if (detailMarkerGroup) { detailScene.remove(detailMarkerGroup); detailMarkerGroup = null; }
+
+  // Mesh
+  try {
+    const geometry = await loadSTL(`/data/cases/${caseId}/perturbed_mesh.stl`);
+    const { center, radius } = computeFit(geometry);
+    const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
+    const mesh = new THREE.Mesh(geometry, material);
+    detailMeshGroup = new THREE.Group();
+    detailMeshGroup.add(mesh);
+    detailScene.add(detailMeshGroup);
+    detailOrbit.fitTo(center, radius);
+
+    // Overlay markers, once detail JSON is available
+    const detail = await fetchCaseDetail(caseId);
+    if (detail && detail !== "unavailable" && document.getElementById("overlay-toggle").on) {
+      detailMarkerGroup = new THREE.Group();
+      const gt = detail.case.ground_truth;
+      if (gt && gt.origin_after && gt.axis_after) {
+        addAxisMarker(detailMarkerGroup, gt.origin_after, gt.axis_after, 0x4fd6a0, radius * 1.1);
+      }
+      const pr = detail.paradigmResult;
+      if (pr && pr.recovered_origin && pr.recovered_axis) {
+        addAxisMarker(detailMarkerGroup, pr.recovered_origin, pr.recovered_axis, 0xff7a45, radius * 1.1);
+      }
+      detailScene.add(detailMarkerGroup);
+    }
+  } catch (e) {
+    // no mesh (e.g. a harness-failure case with no case directory at all) — leave the viewport empty
+  }
+
+  renderDetailSections(caseId);
+}
+
+async function fetchCaseDetail(caseId) {
+  if (detailCache.has(caseId)) return detailCache.get(caseId);
+  try {
+    const [caseJson, metricsJson, paradigmResult] = await Promise.all([
+      fetch(`/data/cases/${caseId}/case.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(`/data/cases/${caseId}/metrics.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(`/data/cases/${caseId}/paradigm_result.json`).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+    ]);
+    const detail = { case: caseJson, metrics: metricsJson, paradigmResult };
+    detailCache.set(caseId, detail);
+    return detail;
+  } catch (e) {
+    detailCache.set(caseId, "unavailable");
+    return "unavailable";
+  }
+}
+
+function vecStr(v) { return v ? `(${v.map(x => x.toFixed(2)).join(", ")})` : "—"; }
+
+async function renderDetailSections(caseId) {
+  const el = document.getElementById("detail-sections");
+  el.innerHTML = `<div class="cs-card"><span class="empty-note">Loading…</span></div>`;
+  const detail = await fetchCaseDetail(caseId);
+  if (detail === "unavailable") {
+    el.innerHTML = `<div class="cs-card"><span class="empty-note">Detail unavailable for this case (no case data was written — likely a harness-level failure).</span></div>`;
+    return;
+  }
+  const { case: c, metrics, paradigmResult } = detail;
+  const gt = c.ground_truth || {};
+  const dr = c.defect_report || {};
+
+  const gtSection = `
+    <div class="cs-card">
+      <h3>Ground truth</h3>
+      <dl class="kv">
+        <dt>origin before</dt><dd>${vecStr(gt.origin_before)}</dd>
+        <dt>axis before</dt><dd>${vecStr(gt.axis_before)}</dd>
+        <dt>origin after</dt><dd>${vecStr(gt.origin_after)}</dd>
+        <dt>axis after</dt><dd>${vecStr(gt.axis_after)}</dd>
+      </dl>
+      ${gt.shape_pca_coefficients ? `<div style="margin-top:8px;"><div class="rail-heading">PCA coefficients</div><div class="pca-list">${gt.shape_pca_coefficients.map(v => v.toFixed(2)).join(", ")}</div></div>` : ""}
+    </div>`;
+
+  const defectSection = `
+    <div class="cs-card">
+      <h3>Defect report</h3>
+      <dl class="kv">
+        ${dr.rotation_degrees !== undefined ? `<dt>rotation</dt><dd>${dr.rotation_degrees.toFixed(2)}°</dd>` : ""}
+        ${dr.rotation_axis !== undefined ? `<dt>rotation axis</dt><dd>${vecStr(dr.rotation_axis)}</dd>` : ""}
+        ${dr.translation_mm !== undefined ? `<dt>translation</dt><dd>${vecStr(dr.translation_mm)}</dd>` : ""}
+      </dl>
+      ${Object.keys(dr).length === 0 ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+    </div>`;
+
+  const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
+    ? `<ul style="margin:6px 0 0;padding-left:16px;font-size:11px;">${Object.entries(paradigmResult.artifacts).map(([k, v]) => `<li>${k}: ${v}</li>`).join("")}</ul>`
+    : "—";
+  const paradigmSection = `
+    <div class="cs-card">
+      <h3>Paradigm result</h3>
+      <dl class="kv">
+        <dt>success</dt><dd>${paradigmResult.success}</dd>
+        <dt>recovered origin</dt><dd>${vecStr(paradigmResult.recovered_origin)}</dd>
+        <dt>recovered axis</dt><dd>${vecStr(paradigmResult.recovered_axis)}</dd>
+        <dt>failure stage</dt><dd>${paradigmResult.failure_stage ?? "—"}</dd>
+        <dt>failure reason (paradigm)</dt><dd>${paradigmResult.failure_reason ?? "—"}</dd>
+        <dt>runtime</dt><dd>${fmt(paradigmResult.runtime_seconds, 3)}s</dd>
+      </dl>
+      <div style="margin-top:8px;"><div class="rail-heading">Artifacts</div>${artifactsList}</div>
+      ${paradigmResult.raw_metrics && Object.keys(paradigmResult.raw_metrics).length ? `<div style="margin-top:8px;"><div class="rail-heading">Raw metrics</div><pre class="raw">${JSON.stringify(paradigmResult.raw_metrics, null, 2)}</pre></div>` : ""}
+    </div>`;
+
+  const metricsSection = `
+    <div class="cs-card">
+      <h3>Metrics (evaluation)</h3>
+      <dl class="kv">
+        <dt>origin error</dt><dd>${fmt(metrics.origin_error_mm)}mm</dd>
+        <dt>axis error</dt><dd>${fmt(metrics.axis_error_degrees)}°</dd>
+        <dt>failure reason (evaluation)</dt><dd>${metrics.failure_reason ?? "—"}</dd>
+      </dl>
+    </div>`;
+
+  el.innerHTML = gtSection + defectSection + paradigmSection + metricsSection;
+}
+
+/* ==========================================================================
+   View switching / routing
+   ========================================================================== */
+
+function navigateTo(view, caseId) {
+  location.hash = view === "detail" ? `#case/${caseId}` : `#${view}`;
+}
+
+function applyHash() {
+  const h = location.hash.slice(1);
+  if (h.startsWith("case/")) { currentView = "detail"; currentCaseId = h.slice(5); }
+  else if (h === "grid") { currentView = "grid"; }
+  else { currentView = "overview"; }
+  renderShell();
+}
+
+function renderShell() {
+  for (const v of ["overview", "grid", "detail"]) {
+    document.getElementById(`view-${v}`).hidden = v !== currentView;
+    document.getElementById(`controls-${v}`).hidden = v !== currentView;
+  }
+  if (currentView === "overview") renderOverview();
+  else if (currentView === "grid") renderGrid();
+  else if (currentView === "detail") renderDetail(currentCaseId);
+}
+
+window.addEventListener("hashchange", applyHash);
+
+/* ==========================================================================
+   Wiring
+   ========================================================================== */
+
+document.getElementById("btn-goto-grid").addEventListener("click", () => navigateTo("grid"));
+document.getElementById("btn-back-to-grid").addEventListener("click", () => navigateTo("grid"));
+document.getElementById("btn-prev-case").addEventListener("click", () => {
+  const idx = visibleCaseIds.indexOf(currentCaseId);
+  if (idx > 0) navigateTo("detail", visibleCaseIds[idx - 1]);
+});
+document.getElementById("btn-next-case").addEventListener("click", () => {
+  const idx = visibleCaseIds.indexOf(currentCaseId);
+  if (idx >= 0 && idx < visibleCaseIds.length - 1) navigateTo("detail", visibleCaseIds[idx + 1]);
+});
+document.getElementById("overlay-toggle").addEventListener("chip-toggle", () => {
+  if (currentView === "detail") renderDetail(currentCaseId);
+});
+
+document.getElementById("status-chips").addEventListener("chip-toggle", e => {
+  const { key, on } = e.detail;
+  if (on) filters.status.add(key); else filters.status.delete(key);
+  if (currentView === "grid") renderGrid();
+});
+
+for (const [name, prop] of [
+  ["origin-pass-max", "originPassMax"], ["origin-fail-min", "originFailMin"],
+  ["axis-pass-max", "axisPassMax"], ["axis-fail-min", "axisFailMin"],
+]) {
+  document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
+    thresholds[prop] = e.detail.value;
+    if (currentView === "grid") renderGrid();
+  });
+}
+for (const [name, prop] of [
+  ["rotation-min", "rotationMin"], ["rotation-max", "rotationMax"],
+  ["translation-min", "translationMin"], ["translation-max", "translationMax"],
+]) {
+  document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
+    filters[prop] = e.detail.value;
+    if (currentView === "grid") renderGrid();
+  });
+}
+document.getElementById("failure-stage-select").addEventListener("change", e => {
+  filters.failureStage = e.target.value;
+  renderGrid();
+});
+document.getElementById("sort-select").addEventListener("change", e => {
+  sortKey = e.target.value;
+  renderGrid();
+});
+
+/* ==========================================================================
+   Init
+   ========================================================================== */
+
+await loadData();
+applyHash();
+</script>
 </body>
 </html>

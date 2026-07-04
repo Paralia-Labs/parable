@@ -16,6 +16,11 @@ parable run --config examples/basic_run.yaml
 
 # Try the real paradigm call path (vs. the default config's mode: stub) —
 # edit examples/basic_run.yaml's `paradigm.mode` to `api`, or copy it first.
+
+# Review a completed run in the browser (Run overview -> Case grid -> Case detail)
+parable viewer --run runs/dev_run
+# or, from the same config used to generate it:
+parable viewer --config examples/basic_run.yaml
 ```
 
 There are no automated tests in this repo yet, and no linter/formatter configured.
@@ -32,4 +37,6 @@ Parable is a synthetic-test-data harness for the sibling `paradigm` project — 
 
 **Case identity vs. run identity**: each case gets an independent `shape_seed` and `pose_seed`, both derived from one `base_seed` via a single `np.random.default_rng` in `cli.py` — this is what makes a full run reproducible end to end. Don't introduce a second unseeded RNG anywhere in the generation/perturbation path.
 
-The bigger future scope (defect-injection recipes beyond pose, per-pipeline-stage evaluation metrics, a variant-gallery review UI) is documented in the root `README.md`'s "Where this is headed" section — none of it is built yet; don't assume `config.py`/`types.py` already support it beyond the fields that are actually there.
+The bigger future scope (defect-injection recipes beyond pose, per-pipeline-stage evaluation metrics) is documented in the root `README.md`'s "Where this is headed" section — none of it is built yet; don't assume `config.py`/`types.py` already support it beyond the fields that are actually there.
+
+**Review viewer** (`viewer/`, served by `parable viewer`): a 3-level app (Run overview → Case grid → Case detail), pure client-side vanilla JS + Three.js against static artifacts — no live compute, unlike paradigm's viewer. `viewer/server.py` is a stdlib static server serving the app at `/` and the run directory under `/data/` (`.csv`/`.json`/`.stl` only — anything else 404s). Two additive fields exist purely to support it: `manifest.csv`'s `runtime_seconds` column, and a new `run_meta.json` sidecar (`paradigm_mode`, written once per run) — neither is read by anything in the generation/evaluation pipeline itself, only by the viewer. Status classification (pass/near-threshold/fail/stub, drives grid card color and which cases count toward overview stats) lives entirely in the viewer's JS, not in Python — `success`/`origin_error_mm`/`axis_error_degrees` plus `run_meta.paradigm_mode` are the only inputs it needs. Stub-mode runs and harness-level failures (`failure_stage == "harness"`, no case directory written at all) are excluded from overview statistics since they aren't real algorithm performance.
