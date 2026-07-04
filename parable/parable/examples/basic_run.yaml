@@ -1,0 +1,19 @@
+run_id: dev_run
+output_root: runs
+num_cases: 10
+base_seed: 12345
+
+shape:
+  generator: openlimbtt_stub
+
+perturbations:
+  translation:
+    enabled: true
+    max_abs_mm: 100.0
+  rotation:
+    enabled: true
+    max_degrees: 30.0
+
+paradigm:
+  mode: stub
+  save_intermediates: true
