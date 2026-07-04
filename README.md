@@ -1,5 +1,166 @@
-# Parable
+# parable
 
-**Parable** is a synthetic prosthetic scan data generator for the Paralia suite.
+Synthetic dataset generation and evaluation harness for the `paradigm` scan-processing algorithm — a test bench for debugging and improving paradigm's scan-to-heatmap pipeline against known-ground-truth synthetic data instead of real (unlabeled) patient scans.
 
-Planned tool — coming soon.
+Current scope:
+
+- Generate anatomically plausible synthetic limb cases via a real port of [OpenLimbTT](https://github.com/abel-research/OpenLimbTT)'s PCA statistical shape model.
+- Apply controlled pose perturbations: random rotation and translation.
+- Store ground truth for every case (true origin/axis, the transform applied, the PCA coefficients used to generate the shape).
+- Run `paradigm` through its stable in-process API boundary (`paradigm.api`).
+- Compute origin/axis recovery metrics.
+- Save run manifests, per-case metadata, and artifacts.
+
+## How this fits together
+
+```mermaid
+flowchart TD
+    subgraph Generation["1 . Generate clean case"]
+        A[seed] --> B["generators/openlimbtt/model.py:\nsample 32 calibrated PCA coeffs\n-> LR.pkl -> reconstruct\n(against paradigm-aligned mean)"]
+        B --> C["clean_mesh.stl (+ bone_mesh.stl if save_bone_mesh)\nground truth: origin=(0,0,0), axis=(0,0,1),\nPCA coefficients"]
+    end
+
+    subgraph Perturb["2 . Perturb (today: pose only)"]
+        C --> D["apply_pose_perturbation:\nrandom rotation + translation"]
+        D --> E["perturbed_mesh.stl\nupdated ground truth:\norigin_after, axis_after"]
+        Fx["future: defect injection\n(non-manifolds, orphan artifacts,\nboundary noise, decimation, ...)\n— not implemented yet"] -.-> D
+    end
+
+    subgraph Run["3 . Run paradigm"]
+        E --> G["paradigm.api.run_scan_pipeline\n(ParadigmInput: mesh, params)"]
+        G --> H{"pysdf available?"}
+        H -->|"yes (Docker/CI)"| I["ParadigmOutput:\norigin, primary_axis, cap info,\ndr_min/max, debug"]
+        H -->|"no (e.g. this machine)"| J["ParadigmOutput:\nsuccess=False\nfailure_stage='sdf'\n(clean failure, not a crash)"]
+    end
+
+    subgraph Score["4 . Evaluate"]
+        I --> K["evaluate_pose_recovery:\norigin_error_mm, axis_error_degrees"]
+        J --> K
+    end
+
+    subgraph Store["5 . Persist"]
+        K --> L["case.json, metrics.json,\nparadigm_result.json,\nmanifest.csv row"]
+    end
+
+    subgraph Review["6 . Review — future, not built yet"]
+        L -.-> M["parable viewer:\nvariant-card gallery,\nread manifest.csv,\nfilter/sort"]
+        M -.-> N["spot failure clusters, e.g.\n'fails when rim tilt > 12°'"]
+    end
+```
+
+Boxes 1–5 are implemented and working today (rotation/translation/shape generation only). Boxes `Fx` and 6 are future work — see "Where this is headed" below — but the ground-truth and manifest shapes built now are meant to not need reworking when that lands.
+
+## Layout
+
+```text
+parable/
+  pyproject.toml
+  README.md
+  examples/
+    basic_run.yaml
+  viewer/                    # outer "coming soon" placeholder page (Astro-served)
+    index.html
+  parable/                   # the importable package
+    cli.py                   # orchestrates one run: generate -> perturb -> run paradigm -> evaluate -> manifest
+    config.py                # pydantic RunConfig — see "Configuration" below
+    types.py                 # GroundTruth, CasePaths, SyntheticCase, ParadigmResult dataclasses
+    math_utils.py            # normalize, random_unit_vector, rotation_matrix, axis_angle_error_degrees
+    generators/
+      openlimbtt_adapter.py  # thin call-through — the ONLY file outside the sandbox that touches it
+      openlimbtt/            # SANDBOXED — see its own NOTICE.md/LICENSE (CC BY-SA 4.0 data)
+        model.py             #   ported reconstruction logic (see "OpenLimbTT integration" below)
+        data/                #   vendored Mean-Limb.stl, Components16.npy, LR.pkl
+    perturbations/
+      pose.py                # apply_pose_perturbation: random rotation + translation
+    runners/
+      paradigm_adapter.py    # the ONLY file that calls into paradigm.api
+    evaluation/
+      metrics.py             # evaluate_pose_recovery: origin_error_mm, axis_error_degrees
+    storage/
+      io.py                  # write_json, append_manifest_row
+    viewer/
+      README.md              # future viewer plan (not built yet)
+```
+
+## Configuration (`config.py::RunConfig`)
+
+```yaml
+run_id: dev_run
+output_root: runs
+num_cases: 10
+base_seed: 12345
+
+shape:
+  generator: openlimbtt      # only "openlimbtt" is real; the name is kept for future generators
+  save_bone_mesh: false       # write bone_mesh.stl alongside clean_mesh.stl (OpenLimbTT's reconstruction
+                              #  splits cleanly into skin + bone; paradigm only consumes skin — bone is
+                              #  saved as a forward-looking artifact, not used by anything yet)
+
+perturbations:
+  translation: { enabled: true, max_abs_mm: 100.0 }
+  rotation:    { enabled: true, max_degrees: 30.0 }
+
+paradigm:
+  mode: stub                 # "stub" (fake result, no paradigm dependency) or "api" (the real thing)
+  save_intermediates: true   # ask paradigm.api to write per-case intermediate artifacts (heatmap.json etc.)
+```
+
+Each case gets its own `shape_seed`/`pose_seed` derived from `base_seed`, so a full run is reproducible.
+
+## OpenLimbTT integration
+
+Clean limb generation is a real port of OpenLimbTT's PCA statistical shape model, not a placeholder. The original script (`Generate Random Synthetic Model.py`) samples 32 calibrated PCA coefficients, runs them through a bundled linear regression model (`LR.pkl`) to predict anatomically-consistent full-model (skin+bone) coefficients, and reconstructs `mean_vertices + Σ(mode_i · coefficient_i)`.
+
+Two real bugs in the original were fixed during porting: an unparenthesized vertex-sum statement silently dropped modes 3–32 of 32 from the reconstruction (this port sums across all 32), and sampling was unseeded (this port takes an explicit seed, since the seed is itself a ground-truth field).
+
+`Mean-Limb.stl`'s raw (unwelded) vertex order is a straight concatenation of the skin surface's triangles followed by the bone surface's — confirmed empirically by comparing vertex counts against the standalone `Mean-Skin.stl`/`Mean-Bones-Full-Size.stl` files. `model.py::reconstruct()` uses this to split one reconstruction pass into both a skin mesh (what parable actually generates cases from — paradigm only ever sees a scan surface, never bone) and a bone mesh (saved as an optional artifact via `save_bone_mesh`, not consumed by anything yet — cheap scaffolding for if/when bone data becomes useful).
+
+All OpenLimbTT-derived code and vendored data (the STL mean shape, the PCA component matrix, the regression model) live in `generators/openlimbtt/`, sandboxed behind their own `LICENSE` (CC BY-SA 4.0) and `NOTICE.md` — that license applies **only** to that directory, not the rest of this repository. See `generators/openlimbtt/NOTICE.md` for the full attribution and citation.
+
+## Boundary with paradigm
+
+`parable` imports only from `paradigm.api` — a stable, in-process function-call surface. Never import individual internal algorithm steps directly from `paradigm.core` or `paradigm.io`. (paradigm has a *second* API, `paradigm.io.api` — the FastAPI HTTP transport used by the deployed web viewer; that one is not for parable, and parable never touches it.) `parable/runners/paradigm_adapter.py` is the only file in this codebase that imports `paradigm.api` — every other module goes through it.
+
+```python
+from paradigm.api import ParadigmInput, run_scan_pipeline
+
+result = run_scan_pipeline(ParadigmInput(mesh_path=case.paths.perturbed_mesh, case_id=case.case_id))
+```
+
+`parable.runners.paradigm_adapter` also supports `mode="stub"` (the config default), a fixed fake result used to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) independent of paradigm — not legacy scaffolding, but a deliberate option for environments where paradigm's `pysdf` dependency isn't available (confirmed broken on Windows without Docker; `mode="api"` still runs safely there, since `paradigm.api` never raises — every case just lands as `success=False, failure_stage="sdf"` in the manifest instead of crashing the run).
+
+## Quick start
+
+```bash
+cd parable
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ../paradigm   # paradigm has no workspace/path-dependency tooling set up; install it first
+pip install -e .
+parable run --config examples/basic_run.yaml
+```
+
+The default run writes to:
+
+```text
+runs/dev_run/
+  manifest.csv
+  cases/case_000001/
+    case.json
+    clean_mesh.stl
+    perturbed_mesh.stl
+    bone_mesh.stl        (if save_bone_mesh is enabled)
+    paradigm_result.json
+    metrics.json
+    paradigm_intermediates/   (if paradigm.save_intermediates and mode=api)
+```
+
+If a single case raises unexpectedly, `cli.py` catches it and records a `failure_stage="harness"` manifest row rather than aborting the rest of the run — useful right now since `mode="api"` fails every case at the sdf stage on machines without `pysdf`.
+
+## Where this is headed (not built yet)
+
+Parable's eventual scope is a full synthetic-data test bench for paradigm, described here so today's data shapes don't need reworking later:
+
+- **Defect injection**: named, parameterized perturbation families beyond pose — mesh-integrity defects (holes, non-manifold edges, self-intersections, orphan fragments), scan-boundary defects (jagged/tilted proximal rim, missing bands), and point-cloud/SDF defects (noise, outliers, decimation). Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable.
+- **Per-stage evaluation**: today's metrics are origin/axis error only. The plan is to score each of paradigm's pipeline stages independently (alignment residuals, cap/proximal-detection correctness, cut-plane quality, watertightness, SDF sign correctness) instead of one pass/fail number.
+- **Review UI**: a variant-card gallery in the parable viewer (thumbnail, seed, defect recipe, per-stage pass/fail) with filters and sorting to find failure *clusters* — not just individual failing cases.

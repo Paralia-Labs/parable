@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "parable"
+version = "0.1.0"
+description = "Synthetic dataset generator and evaluation harness for paradigm."
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "pydantic>=2.0",
+  "pyyaml>=6.0",
+  "paradigm>=0.1.0",
+  "scikit-learn",
+]
+
+[project.optional-dependencies]
+# OpenLimbTT's broader toolkit (ampscan, which transitively pulls VTK + PyQt5)
+# — not required by the working generator (see generators/openlimbtt/model.py,
+# which reimplements just the STL I/O + PCA math it actually needs), installed
+# separately for exploring OpenLimbTT's own tooling. May not install cleanly
+# on every machine (VTK/PyQt5 are heavy native/GUI dependencies) — isolated so
+# a failed install here doesn't block the working generator.
+openlimbtt-full = ["ampscan"]
+
+[project.scripts]
+parable = "parable.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["parable*"]
+
+[tool.setuptools.package-data]
+parable = ["generators/openlimbtt/data/*", "generators/openlimbtt/LICENSE", "generators/openlimbtt/NOTICE.md"]

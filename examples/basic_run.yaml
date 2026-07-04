@@ -4,7 +4,8 @@ num_cases: 10
 base_seed: 12345
 
 shape:
-  generator: openlimbtt_stub
+  generator: openlimbtt
+  save_bone_mesh: false
 
 perturbations:
   translation:

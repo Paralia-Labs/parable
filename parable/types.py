@@ -14,6 +14,7 @@ class GroundTruth:
     origin_after: Vector3 = (0.0, 0.0, 0.0)
     axis_after: Vector3 = (0.0, 0.0, 1.0)
     transform_matrix_4x4: list[list[float]] | None = None
+    shape_pca_coefficients: list[float] | None = None
 
 
 @dataclass
@@ -24,6 +25,7 @@ class CasePaths:
     paradigm_result: Path
     metrics: Path
     case_json: Path
+    bone_mesh: Path | None = None
 
 
 @dataclass
@@ -37,7 +39,8 @@ class SyntheticCase:
 
     def to_json_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        data["paths"] = {k: str(v) for k, v in self.paths.__dict__.items()}
+        data["paths"] = {k: (str(v) if v is not None else None)
+                         for k, v in self.paths.__dict__.items()}
         return data
 
 

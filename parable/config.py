@@ -21,7 +21,8 @@ class PerturbationConfig(BaseModel):
 
 
 class ShapeConfig(BaseModel):
-    generator: str = "openlimbtt_stub"
+    generator: str = "openlimbtt"
+    save_bone_mesh: bool = False
 
 
 class ParadigmConfig(BaseModel):
