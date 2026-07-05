@@ -7,12 +7,30 @@ import yaml
 
 class TranslationConfig(BaseModel):
     enabled: bool = True
+    min_abs_mm: float = 0.0
     max_abs_mm: float = 100.0
+
+    @model_validator(mode="after")
+    def _check_range(self):
+        if self.min_abs_mm < 0:
+            raise ValueError("min_abs_mm must be >= 0")
+        if self.min_abs_mm > self.max_abs_mm:
+            raise ValueError("min_abs_mm must be <= max_abs_mm")
+        return self
 
 
 class RotationConfig(BaseModel):
     enabled: bool = True
+    min_degrees: float = 0.0
     max_degrees: float = 30.0
+
+    @model_validator(mode="after")
+    def _check_range(self):
+        if self.min_degrees < 0:
+            raise ValueError("min_degrees must be >= 0")
+        if self.min_degrees > self.max_degrees:
+            raise ValueError("min_degrees must be <= max_degrees")
+        return self
 
 
 class IsotropicScaleConfig(BaseModel):
@@ -31,13 +49,16 @@ class IsotropicScaleConfig(BaseModel):
 
 class GaussianSurfaceNoiseConfig(BaseModel):
     enabled: bool = False
-    sigma_mm: float = 0.5
+    min_sigma_mm: float = 0.0
+    max_sigma_mm: float = 2.0
     clip_mm: float | None = 2.0
 
     @model_validator(mode="after")
     def _check_values(self):
-        if self.sigma_mm <= 0:
-            raise ValueError("sigma_mm must be positive")
+        if self.min_sigma_mm < 0:
+            raise ValueError("min_sigma_mm must be >= 0")
+        if self.min_sigma_mm > self.max_sigma_mm:
+            raise ValueError("min_sigma_mm must be <= max_sigma_mm")
         if self.clip_mm is not None and self.clip_mm <= 0:
             raise ValueError("clip_mm must be positive when set")
         return self

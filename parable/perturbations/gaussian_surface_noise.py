@@ -23,7 +23,10 @@ def apply_gaussian_surface_noise_perturbation(
         write_stl(mesh, str(output_mesh))
         return ground_truth, report
 
-    sigma_mm = float(config.gaussian_surface_noise.sigma_mm)
+    sigma_mm = float(rng.uniform(
+        config.gaussian_surface_noise.min_sigma_mm,
+        config.gaussian_surface_noise.max_sigma_mm,
+    ))
     clip_mm = config.gaussian_surface_noise.clip_mm
 
     noise = rng.normal(loc=0.0, scale=sigma_mm, size=mesh.vertices.shape)

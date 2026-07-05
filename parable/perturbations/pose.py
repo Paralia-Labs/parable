@@ -24,13 +24,15 @@ def apply_pose_perturbation(
 
     if config.rotation.enabled:
         axis = random_unit_vector(rng)
-        degrees = float(rng.uniform(-config.rotation.max_degrees, config.rotation.max_degrees))
+        degrees = float(rng.uniform(config.rotation.min_degrees, config.rotation.max_degrees))
         R = rotation_matrix(axis, degrees)
         report["rotation_axis"] = axis.tolist()
         report["rotation_degrees"] = degrees
 
     if config.translation.enabled:
-        t = rng.uniform(-config.translation.max_abs_mm, config.translation.max_abs_mm, size=3)
+        direction = random_unit_vector(rng)
+        magnitude = float(rng.uniform(config.translation.min_abs_mm, config.translation.max_abs_mm))
+        t = direction * magnitude
         report["translation_mm"] = t.tolist()
 
     # Rodrigues rotation matrices are always proper rotations (det = +1, never
