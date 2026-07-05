@@ -64,10 +64,27 @@ class GaussianSurfaceNoiseConfig(BaseModel):
         return self
 
 
+class MeshDecimationConfig(BaseModel):
+    enabled: bool = False
+    min_reduction: float = 0.1
+    max_reduction: float = 0.5
+
+    @model_validator(mode="after")
+    def _check_range(self):
+        if self.min_reduction < 0:
+            raise ValueError("min_reduction must be >= 0")
+        if self.min_reduction > self.max_reduction:
+            raise ValueError("min_reduction must be <= max_reduction")
+        if self.max_reduction >= 1.0:
+            raise ValueError("max_reduction must be < 1.0")
+        return self
+
+
 class PerturbationConfig(BaseModel):
     translation: TranslationConfig = Field(default_factory=TranslationConfig)
     rotation: RotationConfig = Field(default_factory=RotationConfig)
     isotropic_scale: IsotropicScaleConfig = Field(default_factory=IsotropicScaleConfig)
+    mesh_decimation: MeshDecimationConfig = Field(default_factory=MeshDecimationConfig)
     gaussian_surface_noise: GaussianSurfaceNoiseConfig = Field(default_factory=GaussianSurfaceNoiseConfig)
 
 

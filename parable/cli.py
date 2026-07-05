@@ -8,6 +8,7 @@ from parable.config import load_config
 from parable.generators.openlimbtt_adapter import generate_clean_limb
 from parable.perturbations.pose import apply_pose_perturbation
 from parable.perturbations.isotropic_scale import apply_isotropic_scale_perturbation
+from parable.perturbations.mesh_decimation import apply_mesh_decimation_perturbation
 from parable.perturbations.gaussian_surface_noise import apply_gaussian_surface_noise_perturbation
 from parable.runners.paradigm_adapter import run_paradigm
 from parable.evaluation.metrics import evaluate_pose_recovery
@@ -22,6 +23,7 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
         clean_mesh=case_dir / "clean_mesh.stl",
         pose_mesh=case_dir / "perturbed_pose.stl",
         scale_mesh=case_dir / "perturbed_scale.stl",
+        decimation_mesh=case_dir / "perturbed_decimation.stl",
         perturbed_mesh=case_dir / "perturbed_mesh.stl",
         paradigm_result=case_dir / "paradigm_result.json",
         metrics=case_dir / "metrics.json",
@@ -32,12 +34,13 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
 
 def _run_one_case(
     run_dir: Path, case_id: str,
-    shape_seed: int, pose_seed: int, scale_seed: int, noise_seed: int,
+    shape_seed: int, pose_seed: int, scale_seed: int, noise_seed: int, decimation_seed: int,
     cfg,
 ) -> dict:
     pose_rng = np.random.default_rng(pose_seed)
     scale_rng = np.random.default_rng(scale_seed)
     noise_rng = np.random.default_rng(noise_seed)
+    decimation_rng = np.random.default_rng(decimation_seed)
     paths = build_case_paths(run_dir, case_id, cfg.shape.save_bone_mesh)
 
     pca_coefficients = generate_clean_limb(paths.clean_mesh, shape_seed, paths.bone_mesh)
@@ -49,13 +52,17 @@ def _run_one_case(
     gt, scale_report = apply_isotropic_scale_perturbation(
         paths.pose_mesh, paths.scale_mesh, gt, scale_rng, cfg.perturbations,
     )
+    gt, decimation_report = apply_mesh_decimation_perturbation(
+        paths.scale_mesh, paths.decimation_mesh, gt, decimation_rng, cfg.perturbations,
+    )
     gt, noise_report = apply_gaussian_surface_noise_perturbation(
-        paths.scale_mesh, paths.perturbed_mesh, gt, noise_rng, cfg.perturbations,
+        paths.decimation_mesh, paths.perturbed_mesh, gt, noise_rng, cfg.perturbations,
     )
 
     defect_report = {
         "pose": pose_report,
         "isotropic_scale": scale_report,
+        "mesh_decimation": decimation_report,
         "gaussian_surface_noise": noise_report,
     }
 
@@ -65,6 +72,7 @@ def _run_one_case(
         pose_seed=pose_seed,
         scale_seed=scale_seed,
         noise_seed=noise_seed,
+        decimation_seed=decimation_seed,
         paths=paths,
         ground_truth=gt,
         defect_report=defect_report,
@@ -88,9 +96,11 @@ def _run_one_case(
         "pose_seed": pose_seed,
         "scale_seed": scale_seed,
         "noise_seed": noise_seed,
+        "decimation_seed": decimation_seed,
         "rotation_degrees": pose_report.get("rotation_degrees"),
         "translation_mm": pose_report.get("translation_mm"),
         "scale_factor": scale_report.get("scale_factor"),
+        "decimation_reduction": decimation_report.get("reduction"),
         "noise_sigma_mm": noise_report.get("sigma_mm"),
         "success": metrics["success"],
         "origin_error_mm": metrics["origin_error_mm"],
@@ -134,9 +144,10 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
         pose_seed = int(master_rng.integers(0, 2**31 - 1))
         scale_seed = int(master_rng.integers(0, 2**31 - 1))
         noise_seed = int(master_rng.integers(0, 2**31 - 1))
+        decimation_seed = int(master_rng.integers(0, 2**31 - 1))
 
         try:
-            row = _run_one_case(run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, cfg)
+            row = _run_one_case(run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, decimation_seed, cfg)
         except Exception as exc:
             # One case's unexpected failure shouldn't abort the rest of the
             # run — record it in the manifest (same columns, failure-shaped
@@ -147,9 +158,11 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
                 "pose_seed": pose_seed,
                 "scale_seed": scale_seed,
                 "noise_seed": noise_seed,
+                "decimation_seed": decimation_seed,
                 "rotation_degrees": None,
                 "translation_mm": None,
                 "scale_factor": None,
+                "decimation_reduction": None,
                 "noise_sigma_mm": None,
                 "success": False,
                 "origin_error_mm": None,

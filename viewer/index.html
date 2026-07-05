@@ -253,6 +253,8 @@
         <labeled-slider name="translation-max" label="Translation max (mm)" min="0" max="100" step="0.5" value="100" decimals="1"></labeled-slider>
         <labeled-slider name="scale-min" label="Scale factor min" min="0.5" max="1.5" step="0.01" value="0.5" decimals="2"></labeled-slider>
         <labeled-slider name="scale-max" label="Scale factor max" min="0.5" max="1.5" step="0.01" value="1.5" decimals="2"></labeled-slider>
+        <labeled-slider name="reduction-min" label="Decimation reduction min" min="0" max="1" step="0.05" value="0" decimals="2"></labeled-slider>
+        <labeled-slider name="reduction-max" label="Decimation reduction max" min="0" max="1" step="0.05" value="1" decimals="2"></labeled-slider>
         <labeled-slider name="noise-min" label="Noise sigma min (mm)" min="0" max="5" step="0.1" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="noise-max" label="Noise sigma max (mm)" min="0" max="5" step="0.1" value="5" decimals="1"></labeled-slider>
       </div>
@@ -272,6 +274,7 @@
           <option value="largest_rotation">Largest rotation</option>
           <option value="largest_translation">Largest translation</option>
           <option value="largest_scale_delta">Largest scale delta</option>
+          <option value="largest_decimation">Largest decimation</option>
           <option value="largest_noise">Largest noise sigma</option>
           <option value="runtime">Runtime (slowest first)</option>
           <option value="case_id">Case ID</option>
@@ -364,6 +367,19 @@
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Max factor</span>
             <input class="cs-input" type="number" name="isotropic_scale_max_factor" value="1.05" step="0.01">
+          </label>
+        </div>
+
+        <div class="rail-heading">Mesh decimation perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="mesh_decimation_enabled">enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Min reduction</span>
+            <input class="cs-input" type="number" name="mesh_decimation_min_reduction" value="0.1" step="0.05">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max reduction</span>
+            <input class="cs-input" type="number" name="mesh_decimation_max_reduction" value="0.5" step="0.05">
           </label>
         </div>
 
@@ -594,6 +610,7 @@ function normalizeRow(headers, cells) {
     translation_mm: vec,
     translation_mm_magnitude: vec ? Math.hypot(vec[0], vec[1], vec[2]) : null,
     scale_factor: num(obj.scale_factor),
+    decimation_reduction: num(obj.decimation_reduction),
     noise_sigma_mm: num(obj.noise_sigma_mm),
     // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
@@ -759,7 +776,7 @@ class RunTab {
     this.runMeta = { paradigm_mode: null };
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, noiseSigmaMin: 0, noiseSigmaMax: 5,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1, noiseSigmaMin: 0, noiseSigmaMax: 5,
     };
     this.failureStages = [];
 
@@ -767,7 +784,7 @@ class RunTab {
     this.filters = {
       status: new Set(["pass", "near", "fail", "stub"]),
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, noiseSigmaMin: 0, noiseSigmaMax: 5,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1, noiseSigmaMin: 0, noiseSigmaMax: 5,
       failureStage: "",
     };
     this.sortKey = "worst_origin";
@@ -807,6 +824,7 @@ async function loadRunData(tab) {
     const rotations = tab.allRows.map(r => r.rotation_degrees).filter(v => v !== null).map(Math.abs);
     const translations = tab.allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
     const scaleFactors = tab.allRows.map(r => r.scale_factor).filter(v => v !== null);
+    const decimations = tab.allRows.map(r => r.decimation_reduction).filter(v => v !== null);
     const noiseSigmas = tab.allRows.map(r => r.noise_sigma_mm).filter(v => v !== null);
     tab.dataBounds = {
       rotationMin: rotations.length ? Math.min(...rotations) : 0,
@@ -815,6 +833,8 @@ async function loadRunData(tab) {
       translationMax: translations.length ? Math.max(...translations) : 100,
       scaleFactorMin: scaleFactors.length ? Math.min(...scaleFactors) : 0.5,
       scaleFactorMax: scaleFactors.length ? Math.max(...scaleFactors) : 1.5,
+      decimationMin: decimations.length ? Math.min(...decimations) : 0,
+      decimationMax: decimations.length ? Math.max(...decimations) : 1,
       noiseSigmaMin: noiseSigmas.length ? Math.min(...noiseSigmas) : 0,
       noiseSigmaMax: noiseSigmas.length ? Math.max(...noiseSigmas) : 5,
     };
@@ -824,6 +844,8 @@ async function loadRunData(tab) {
     tab.filters.translationMax = tab.dataBounds.translationMax;
     tab.filters.scaleFactorMin = tab.dataBounds.scaleFactorMin;
     tab.filters.scaleFactorMax = tab.dataBounds.scaleFactorMax;
+    tab.filters.decimationMin = tab.dataBounds.decimationMin;
+    tab.filters.decimationMax = tab.dataBounds.decimationMax;
     tab.filters.noiseSigmaMin = tab.dataBounds.noiseSigmaMin;
     tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
@@ -1000,6 +1022,8 @@ function syncControlsToTab(tab) {
   setSlider("translation-max", b.translationMin, b.translationMax, tab.filters.translationMax);
   setSlider("scale-min", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMin);
   setSlider("scale-max", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMax);
+  setSlider("reduction-min", b.decimationMin, b.decimationMax, tab.filters.decimationMin);
+  setSlider("reduction-max", b.decimationMin, b.decimationMax, tab.filters.decimationMax);
   setSlider("noise-min", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMin);
   setSlider("noise-max", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMax);
 
@@ -1037,6 +1061,10 @@ function applyFilters(tab, classified) {
         (row.scale_factor < tab.filters.scaleFactorMin || row.scale_factor > tab.filters.scaleFactorMax)) {
       return false;
     }
+    if (row.decimation_reduction !== null &&
+        (row.decimation_reduction < tab.filters.decimationMin || row.decimation_reduction > tab.filters.decimationMax)) {
+      return false;
+    }
     if (row.noise_sigma_mm !== null &&
         (row.noise_sigma_mm < tab.filters.noiseSigmaMin || row.noise_sigma_mm > tab.filters.noiseSigmaMax)) {
       return false;
@@ -1060,6 +1088,7 @@ function applySort(tab, classified) {
     largest_rotation: withNullsLast(r => r.rotation_degrees === null ? null : Math.abs(r.rotation_degrees)),
     largest_translation: withNullsLast(r => r.translation_mm_magnitude),
     largest_scale_delta: withNullsLast(r => r.scale_factor === null ? null : Math.abs(r.scale_factor - 1)),
+    largest_decimation: withNullsLast(r => r.decimation_reduction),
     largest_noise: withNullsLast(r => r.noise_sigma_mm),
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
@@ -1248,6 +1277,7 @@ function renderGrid(tab) {
           <span>rotation: ${fmt(row.rotation_degrees)}°</span>
           <span>translation: ${fmt(row.translation_mm_magnitude)}mm</span>
           ${row.scale_factor !== null ? `<span>scale: ${fmt(row.scale_factor, 3)}x</span>` : ""}
+          ${row.decimation_reduction !== null ? `<span>decimation: ${fmt(row.decimation_reduction, 2)}</span>` : ""}
           ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
           ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
         </div>
@@ -1396,6 +1426,7 @@ async function renderDetailSections(tab, caseId) {
 
   const pose = dr.pose || {};
   const scale = dr.isotropic_scale || {};
+  const decimation = dr.mesh_decimation || {};
   const noise = dr.gaussian_surface_noise || {};
 
   const defectSection = `
@@ -1406,12 +1437,15 @@ async function renderDetailSections(tab, caseId) {
         ${pose.rotation_axis !== undefined ? `<dt>rotation axis</dt><dd>${vecStr(pose.rotation_axis)}</dd>` : ""}
         ${pose.translation_mm !== undefined ? `<dt>translation</dt><dd>${vecStr(pose.translation_mm)}</dd>` : ""}
         ${scale.scale_factor !== undefined ? `<dt>scale factor</dt><dd>${scale.scale_factor.toFixed(4)}</dd>` : ""}
+        ${decimation.reduction !== undefined ? `<dt>decimation reduction</dt><dd>${decimation.reduction.toFixed(3)}</dd>` : ""}
+        ${decimation.faces_before !== undefined ? `<dt>faces before</dt><dd>${decimation.faces_before}</dd>` : ""}
+        ${decimation.faces_after !== undefined ? `<dt>faces after</dt><dd>${decimation.faces_after}</dd>` : ""}
         ${noise.sigma_mm !== undefined ? `<dt>noise sigma</dt><dd>${noise.sigma_mm}mm</dd>` : ""}
         ${noise.clip_mm != null ? `<dt>noise clip</dt><dd>${noise.clip_mm}mm</dd>` : ""}
         ${noise.mean_noise_magnitude_mm !== undefined ? `<dt>mean noise magnitude</dt><dd>${noise.mean_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
         ${noise.max_noise_magnitude_mm !== undefined ? `<dt>max noise magnitude</dt><dd>${noise.max_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
       </dl>
-      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
     </div>`;
 
   const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
@@ -1469,6 +1503,11 @@ function buildRunConfigFromForm(form) {
         enabled: !!document.querySelector('chip-toggle[data-key="isotropic_scale_enabled"]').on,
         min_factor: parseFloat(data.get("isotropic_scale_min_factor")) || 0,
         max_factor: parseFloat(data.get("isotropic_scale_max_factor")) || 0,
+      },
+      mesh_decimation: {
+        enabled: !!document.querySelector('chip-toggle[data-key="mesh_decimation_enabled"]').on,
+        min_reduction: parseFloat(data.get("mesh_decimation_min_reduction")) || 0,
+        max_reduction: parseFloat(data.get("mesh_decimation_max_reduction")) || 0,
       },
       gaussian_surface_noise: {
         enabled: !!document.querySelector('chip-toggle[data-key="gaussian_noise_enabled"]').on,
@@ -1602,6 +1641,7 @@ for (const [name, prop] of [
   ["rotation-min", "rotationMin"], ["rotation-max", "rotationMax"],
   ["translation-min", "translationMin"], ["translation-max", "translationMax"],
   ["scale-min", "scaleFactorMin"], ["scale-max", "scaleFactorMax"],
+  ["reduction-min", "decimationMin"], ["reduction-max", "decimationMax"],
   ["noise-min", "noiseSigmaMin"], ["noise-max", "noiseSigmaMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {

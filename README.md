@@ -5,7 +5,7 @@ Synthetic dataset generation and evaluation harness for the `paradigm` scan-proc
 Current scope:
 
 - Generate anatomically plausible synthetic limb cases via a real port of [OpenLimbTT](https://github.com/abel-research/OpenLimbTT)'s PCA statistical shape model.
-- Apply controlled pose perturbations: random rotation and translation.
+- Apply controlled, cumulative perturbations — pose (random rotation + translation), isotropic scale, and gaussian surface noise — each independently enabled and each sampling its own severity per case from a `min`/`max` range.
 - Store ground truth for every case (true origin/axis, the transform applied, the PCA coefficients used to generate the shape).
 - Run `paradigm` through its stable in-process API boundary (`paradigm.api`).
 - Compute origin/axis recovery metrics.
@@ -20,10 +20,12 @@ flowchart TD
         B --> C["clean_mesh.stl (+ bone_mesh.stl if save_bone_mesh)\nground truth: origin=(0,0,0), axis=(0,0,1),\nPCA coefficients"]
     end
 
-    subgraph Perturb["2 . Perturb (today: pose only)"]
-        C --> D["apply_pose_perturbation:\nrandom rotation + translation"]
-        D --> E["perturbed_mesh.stl\nupdated ground truth:\norigin_after, axis_after"]
-        Fx["future: defect injection\n(non-manifolds, orphan artifacts,\nboundary noise, decimation, ...)\n— not implemented yet"] -.-> D
+    subgraph Perturb["2 . Perturb (cumulative: pose -> scale -> noise)"]
+        C --> D1["apply_pose_perturbation:\nrandom rotation + translation\n(rigid transform)"]
+        D1 --> D2["apply_isotropic_scale_perturbation:\nrandom uniform scale\n(rigid transform, composes onto\nprevious transform_matrix_4x4)"]
+        D2 --> D3["apply_gaussian_surface_noise_perturbation:\nrandom per-vertex noise\n(non-rigid — ground truth unchanged)"]
+        D3 --> E["perturbed_mesh.stl\nupdated ground truth: origin_after, axis_after\ndefect_report: {pose, isotropic_scale,\ngaussian_surface_noise}"]
+        Fx["future: topology-level defect injection\n(non-manifolds, orphan artifacts,\nboundary rim defects, ...)\n— not implemented yet"] -.-> D3
     end
 
     subgraph Run["3 . Run paradigm"]
@@ -44,12 +46,12 @@ flowchart TD
 
     subgraph Review["6 . Review & generate"]
         L --> M["parable viewer:\nRun overview -> Case grid -> Case detail,\nvariant-card gallery, filter/sort,\ntabs per open run"]
-        M --> N["spot failure clusters —\nlimited today to pose-only recipes\n(rotation/translation), since defect\ninjection isn't implemented yet"]
+        M --> N["spot failure clusters —\nlimited today to today's four perturbations\n(rotation, translation, scale, noise),\nsince topology-level defect injection\nisn't implemented yet"]
         O["+ Generate a run\n(configure num_cases/seed/perturbations\nin the browser, jobs.py::RunRegistry\nruns it, one at a time)"] -.-> A
     end
 ```
 
-Boxes 1–6 are implemented and working today (rotation/translation/shape generation, plus the review viewer). Box `Fx` (defect injection beyond pose) is future work — see "Where this is headed" below — but the ground-truth and manifest shapes built now are meant to not need reworking when that lands.
+Boxes 1–6 are implemented and working today (shape generation, all three perturbation stages — pose, isotropic scale, gaussian surface noise — and the review viewer). Box `Fx` (topology-level defect injection beyond the current geometric perturbations) is future work — see "Where this is headed" below — but the ground-truth and manifest shapes built now are meant to not need reworking when that lands.
 
 ## Layout
 
@@ -76,10 +78,15 @@ parable/
     generators/
       openlimbtt_adapter.py  # thin call-through — the ONLY file outside the sandbox that touches it
       openlimbtt/            # SANDBOXED — see its own NOTICE.md/LICENSE (CC BY-SA 4.0 data)
-        model.py             #   ported reconstruction logic (see "OpenLimbTT integration" below)
+        model.py             #   ported reconstruction logic; scales output to mm at the source
+                              #   (see "OpenLimbTT integration" below)
         data/                #   vendored Mean-Limb.stl, Components16.npy, LR.pkl
     perturbations/
-      pose.py                # apply_pose_perturbation: random rotation + translation
+      pose.py                # apply_pose_perturbation: random rotation + translation (rigid transform)
+      isotropic_scale.py     # apply_isotropic_scale_perturbation: random uniform scale (rigid transform,
+                              #   composes onto the previous transform_matrix_4x4)
+      gaussian_surface_noise.py # apply_gaussian_surface_noise_perturbation: random per-vertex noise
+                              #   (non-rigid — ground truth left unchanged)
     runners/
       paradigm_adapter.py    # the ONLY file that calls into paradigm.api
     evaluation/
@@ -109,15 +116,20 @@ shape:
                               #  saved as a forward-looking artifact, not used by anything yet)
 
 perturbations:
-  translation: { enabled: true, max_abs_mm: 100.0 }
-  rotation:    { enabled: true, max_degrees: 30.0 }
+  # Every perturbation follows enabled + min_* + max_* — magnitude is sampled
+  # once per case from [min, max], not read as a fixed constant, so a single
+  # run spans a real severity spectrum with a configurable floor.
+  translation:            { enabled: true,  min_abs_mm: 0.0,   max_abs_mm: 100.0 }
+  rotation:               { enabled: true,  min_degrees: 0.0,  max_degrees: 30.0 }
+  isotropic_scale:        { enabled: false, min_factor: 0.95,  max_factor: 1.05 }
+  gaussian_surface_noise: { enabled: false, min_sigma_mm: 0.0, max_sigma_mm: 2.0, clip_mm: 2.0 }
 
 paradigm:
   mode: stub                 # "stub" (fake result, no paradigm dependency) or "api" (the real thing)
   save_intermediates: true   # ask paradigm.api to write per-case intermediate artifacts (heatmap.json etc.)
 ```
 
-Each case gets its own `shape_seed`/`pose_seed` derived from `base_seed`, so a full run is reproducible.
+Each case gets its own `shape_seed`/`pose_seed`/`scale_seed`/`noise_seed` — one per generation/perturbation stage — all derived from `base_seed` via one `master_rng` in `cli.py::run_config`, drawn in the same fixed order every case, so a full run is reproducible end to end.
 
 ## OpenLimbTT integration
 
@@ -126,6 +138,8 @@ Clean limb generation is a real port of OpenLimbTT's PCA statistical shape model
 Two real bugs in the original were fixed during porting: an unparenthesized vertex-sum statement silently dropped modes 3–32 of 32 from the reconstruction (this port sums across all 32), and sampling was unseeded (this port takes an explicit seed, since the seed is itself a ground-truth field).
 
 `Mean-Limb.stl`'s raw (unwelded) vertex order is a straight concatenation of the skin surface's triangles followed by the bone surface's — confirmed empirically by comparing vertex counts against the standalone `Mean-Skin.stl`/`Mean-Bones-Full-Size.stl` files. `model.py::reconstruct()` uses this to split one reconstruction pass into both a skin mesh (what parable actually generates cases from — paradigm only ever sees a scan surface, never bone) and a bone mesh (saved as an optional artifact via `save_bone_mesh`, not consumed by anything yet — cheap scaffolding for if/when bone data becomes useful).
+
+OpenLimbTT's vendored data (`Mean-Limb.stl`, `Components16.npy`) is meter-scale, but every mm-labeled perturbation magnitude elsewhere in this repo (`translation.max_abs_mm`, `gaussian_surface_noise.sigma_mm`/`clip_mm`) and evaluation metric (`origin_error_mm`) assumes millimeters — and so does `paradigm`'s own real (non-stub) SDF engine (`paradigm/core/sdf.py`'s `voxel_size`/`pad`/convergence constants are hardcoded mm values). `model.py::reconstruct()` converts once, at the source (`recon = recon * 1000.0`, immediately after the PCA reconstruction, before the skin/bone split), so every downstream consumer inherits correct millimeter-scale coordinates without needing its own conversion.
 
 All OpenLimbTT-derived code and vendored data (the STL mean shape, the PCA component matrix, the regression model) live in `generators/openlimbtt/`, sandboxed behind their own `LICENSE` (CC BY-SA 4.0) and `NOTICE.md` — that license applies **only** to that directory, not the rest of this repository. See `generators/openlimbtt/NOTICE.md` for the full attribution and citation.
 
@@ -184,10 +198,10 @@ Runs on the hosted service are ephemeral (lost on restart/redeploy, same as para
 
 ## Where this is headed (confirmed next direction)
 
-Generation (both local and hosted) and the multi-tab review viewer are done — the confirmed next phase is **more perturbations**, plumbed all the way through into the data readouts (manifest, ground truth, viewer), not just added to the generator in isolation:
+Generation (both local and hosted), four perturbation stages (pose, isotropic scale, gaussian surface noise), and the multi-tab review viewer are done — the confirmed next phase is **topology-level defect injection**, plumbed all the way through into the data readouts (manifest, ground truth, viewer), not just added to the generator in isolation:
 
-- **Defect injection**: named, parameterized perturbation families beyond pose — mesh-integrity defects (holes, non-manifold edges, self-intersections, orphan fragments), scan-boundary defects (jagged/tilted proximal rim, missing bands), and point-cloud/SDF defects (noise, outliers, decimation). Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable.
+- **Topology-level defect injection**: named, parameterized perturbation families beyond today's geometric ones — mesh-integrity defects (holes, non-manifold edges, self-intersections, orphan fragments) and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py` is the existing precedent for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable.
 - **Per-stage evaluation**: today's metrics are origin/axis error only. The plan is to score each of paradigm's pipeline stages independently (alignment residuals, cap/proximal-detection correctness, cut-plane quality, watertightness, SDF sign correctness) instead of one pass/fail number.
-- **Review UI** (built — see `viewer/`): the current version's card grid, thumbnails, and filters cover pose-only recipes (seed, rotation, translation) and one pass/fail number. Per-stage pass/fail and defect recipes will slot into the same grid once the two items above land — the card/filter/sort machinery isn't expected to need reworking, just more columns to filter on.
+- **Review UI** (built — see `viewer/`): the current version's card grid, thumbnails, and filters cover today's four perturbation stages (seed, rotation, translation, scale, noise) and one pass/fail number. Per-stage pass/fail and defect recipes will slot into the same grid once the two items above land — the card/filter/sort machinery isn't expected to need reworking, just more columns to filter on.
 
-See `CLAUDE.md`'s **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose does, versus ones that don't and need their own reporting shape) before starting on any of the above.
+See `CLAUDE.md`'s **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, the established `enabled`/`min_*`/`max_*` config convention, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose and isotropic scale do, versus ones that don't, like gaussian surface noise) before starting on any of the above.

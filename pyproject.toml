@@ -13,6 +13,7 @@ dependencies = [
   "pyyaml>=6.0",
   "paradigm>=0.1.0",
   "scikit-learn",
+  "fast-simplification",
 ]
 
 [project.optional-dependencies]
