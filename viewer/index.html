@@ -1365,6 +1365,11 @@ function renderGrid(tab) {
 
 let detailScene = null, detailCamera = null, detailRenderer = null, detailOrbit = null;
 let detailMeshGroup = null, detailMarkerGroup = null;
+// Bumped at the start of every renderDetail() call; async continuations check
+// it after each await and bail if a newer call has since started, so a
+// slow-resolving fetch for a case you've since navigated away from can't add
+// its mesh into a scene that's already showing a different case.
+let detailRenderToken = 0;
 
 function ensureDetailScene() {
   if (detailScene) return;
@@ -1401,6 +1406,7 @@ function ensureDetailScene() {
 }
 
 async function renderDetail(tab) {
+  const myToken = ++detailRenderToken;
   renderStatusBanner(tab, "detail-status-banner");
   ensureDetailScene();
   const caseId = tab.caseId;
@@ -1417,6 +1423,7 @@ async function renderDetail(tab) {
   // Mesh
   try {
     const geometry = await loadSTL(backend.dataUrl(tab.runId, `cases/${caseId}/perturbed_mesh.stl`));
+    if (myToken !== detailRenderToken) return; // a newer case's renderDetail call has since started
     const { center, radius } = computeFit(geometry);
     const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
     const mesh = new THREE.Mesh(geometry, material);
@@ -1427,6 +1434,7 @@ async function renderDetail(tab) {
 
     // Overlay markers, once detail JSON is available
     const detail = await fetchCaseDetail(tab, caseId);
+    if (myToken !== detailRenderToken) return; // check again after the second await
     if (detail && detail !== "unavailable") {
       detailMarkerGroup = new THREE.Group();
       if (document.getElementById("overlay-toggle").on) {
@@ -1451,7 +1459,8 @@ async function renderDetail(tab) {
     // no mesh (e.g. a harness-failure case with no case directory at all) — leave the viewport empty
   }
 
-  renderDetailSections(tab, caseId);
+  if (myToken !== detailRenderToken) return;
+  renderDetailSections(tab, caseId, myToken);
 }
 
 async function fetchCaseDetail(tab, caseId) {
@@ -1473,10 +1482,11 @@ async function fetchCaseDetail(tab, caseId) {
 
 function vecStr(v) { return v ? `(${v.map(x => x.toFixed(2)).join(", ")})` : "—"; }
 
-async function renderDetailSections(tab, caseId) {
+async function renderDetailSections(tab, caseId, expectedToken) {
   const el = document.getElementById("detail-sections");
   el.innerHTML = `<div class="cs-card"><span class="empty-note">Loading…</span></div>`;
   const detail = await fetchCaseDetail(tab, caseId);
+  if (expectedToken !== undefined && expectedToken !== detailRenderToken) return; // a newer case is now showing
   if (detail === "unavailable") {
     el.innerHTML = `<div class="cs-card"><span class="empty-note">Detail unavailable for this case (no case data was written — likely a harness-level failure).</span></div>`;
     return;
