@@ -1,27 +1,22 @@
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 
-from paradigm.api import Mesh, read_mesh, write_stl
+from paradigm.api import Mesh
 from parable.config import PerturbationConfig
 from parable.types import GroundTruth
 
 
 def apply_gaussian_surface_noise_perturbation(
-    input_mesh: Path,
-    output_mesh: Path,
+    mesh: Mesh,
     ground_truth: GroundTruth,
     rng: np.random.Generator,
     config: PerturbationConfig,
-) -> tuple[GroundTruth, dict]:
-    mesh = read_mesh(str(input_mesh))
+) -> tuple[Mesh, GroundTruth, dict]:
     report: dict = {}
 
     if not config.gaussian_surface_noise.enabled:
-        output_mesh.parent.mkdir(parents=True, exist_ok=True)
-        write_stl(mesh, str(output_mesh))
-        return ground_truth, report
+        return mesh, ground_truth, report
 
     sigma_mm = float(rng.uniform(
         config.gaussian_surface_noise.min_sigma_mm,
@@ -46,7 +41,6 @@ def apply_gaussian_surface_noise_perturbation(
 
     # Per-vertex noise is not a rigid/affine transform, so ground truth
     # (origin_after/axis_after/transform_matrix_4x4) is left untouched.
-    output_mesh.parent.mkdir(parents=True, exist_ok=True)
-    write_stl(Mesh(vertices=noisy_vertices, faces=mesh.faces), str(output_mesh))
+    new_mesh = Mesh(vertices=noisy_vertices, faces=mesh.faces)
 
-    return ground_truth, report
+    return new_mesh, ground_truth, report

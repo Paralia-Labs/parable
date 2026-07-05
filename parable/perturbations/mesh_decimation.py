@@ -1,28 +1,23 @@
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 import fast_simplification
 
-from paradigm.api import Mesh, read_mesh, write_stl
+from paradigm.api import Mesh
 from parable.config import PerturbationConfig
 from parable.types import GroundTruth
 
 
 def apply_mesh_decimation_perturbation(
-    input_mesh: Path,
-    output_mesh: Path,
+    mesh: Mesh,
     ground_truth: GroundTruth,
     rng: np.random.Generator,
     config: PerturbationConfig,
-) -> tuple[GroundTruth, dict]:
-    mesh = read_mesh(str(input_mesh))
+) -> tuple[Mesh, GroundTruth, dict]:
     report: dict = {}
 
     if not config.mesh_decimation.enabled:
-        output_mesh.parent.mkdir(parents=True, exist_ok=True)
-        write_stl(mesh, str(output_mesh))
-        return ground_truth, report
+        return mesh, ground_truth, report
 
     reduction = float(rng.uniform(
         config.mesh_decimation.min_reduction,
@@ -43,7 +38,6 @@ def apply_mesh_decimation_perturbation(
     # Topology mutation, not a rigid/affine transform — ground truth
     # (origin_after/axis_after/transform_matrix_4x4) is left untouched,
     # same pattern as gaussian_surface_noise.py.
-    output_mesh.parent.mkdir(parents=True, exist_ok=True)
-    write_stl(Mesh(vertices=new_vertices, faces=new_faces.astype(np.int32)), str(output_mesh))
+    new_mesh = Mesh(vertices=new_vertices, faces=new_faces.astype(np.int32))
 
-    return ground_truth, report
+    return new_mesh, ground_truth, report

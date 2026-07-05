@@ -109,6 +109,10 @@ class PerturbationConfig(BaseModel):
 class ShapeConfig(BaseModel):
     generator: str = "openlimbtt"
     save_bone_mesh: bool = False
+    # The perturbation chain runs entirely in memory by default (fast path) --
+    # set this to also write each stage's mesh to disk (perturbed_pose.stl,
+    # perturbed_scale.stl, etc.) for debugging a specific perturbation.
+    save_perturbation_intermediates: bool = False
 
 
 class ParadigmConfig(BaseModel):

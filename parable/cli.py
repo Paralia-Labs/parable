@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import numpy as np
 
+from paradigm.api import write_stl
 from parable.config import load_config
 from parable.generators.openlimbtt_adapter import generate_clean_limb
 from parable.perturbations.pose import apply_pose_perturbation
@@ -46,24 +47,29 @@ def _run_one_case(
     mesh_hole_rng = np.random.default_rng(mesh_hole_seed)
     paths = build_case_paths(run_dir, case_id, cfg.shape.save_bone_mesh)
 
-    pca_coefficients = generate_clean_limb(paths.clean_mesh, shape_seed, paths.bone_mesh)
+    clean_mesh, pca_coefficients = generate_clean_limb(paths.clean_mesh, shape_seed, paths.bone_mesh)
     gt = GroundTruth(shape_pca_coefficients=pca_coefficients.tolist())
 
-    gt, pose_report = apply_pose_perturbation(
-        paths.clean_mesh, paths.pose_mesh, gt, pose_rng, cfg.perturbations,
+    posed, gt, pose_report = apply_pose_perturbation(clean_mesh, gt, pose_rng, cfg.perturbations)
+    scaled, gt, scale_report = apply_isotropic_scale_perturbation(posed, gt, scale_rng, cfg.perturbations)
+    decimated, gt, decimation_report = apply_mesh_decimation_perturbation(
+        scaled, gt, decimation_rng, cfg.perturbations,
     )
-    gt, scale_report = apply_isotropic_scale_perturbation(
-        paths.pose_mesh, paths.scale_mesh, gt, scale_rng, cfg.perturbations,
+    holed, gt, mesh_hole_report = apply_mesh_hole_perturbation(decimated, gt, mesh_hole_rng, cfg.perturbations)
+    final_mesh, gt, noise_report = apply_gaussian_surface_noise_perturbation(
+        holed, gt, noise_rng, cfg.perturbations,
     )
-    gt, decimation_report = apply_mesh_decimation_perturbation(
-        paths.scale_mesh, paths.decimation_mesh, gt, decimation_rng, cfg.perturbations,
-    )
-    gt, mesh_hole_report = apply_mesh_hole_perturbation(
-        paths.decimation_mesh, paths.mesh_hole_mesh, gt, mesh_hole_rng, cfg.perturbations,
-    )
-    gt, noise_report = apply_gaussian_surface_noise_perturbation(
-        paths.mesh_hole_mesh, paths.perturbed_mesh, gt, noise_rng, cfg.perturbations,
-    )
+
+    # The perturbation chain above runs entirely in memory -- only the final
+    # mesh is written by default. Each stage's own mesh is written too when
+    # cfg.shape.save_perturbation_intermediates is set, for debugging a
+    # specific perturbation.
+    write_stl(final_mesh, str(paths.perturbed_mesh))
+    if cfg.shape.save_perturbation_intermediates:
+        write_stl(posed, str(paths.pose_mesh))
+        write_stl(scaled, str(paths.scale_mesh))
+        write_stl(decimated, str(paths.decimation_mesh))
+        write_stl(holed, str(paths.mesh_hole_mesh))
 
     defect_report = {
         "pose": pose_report,

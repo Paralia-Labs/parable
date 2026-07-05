@@ -1,22 +1,19 @@
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 
-from paradigm.api import Mesh, read_mesh, write_stl
+from paradigm.api import Mesh
 from parable.config import PerturbationConfig
 from parable.math_utils import random_unit_vector, rotation_matrix
 from parable.types import GroundTruth
 
 
 def apply_pose_perturbation(
-    clean_mesh: Path,
-    perturbed_mesh: Path,
+    mesh: Mesh,
     ground_truth: GroundTruth,
     rng: np.random.Generator,
     config: PerturbationConfig,
-) -> tuple[GroundTruth, dict]:
-    mesh = read_mesh(str(clean_mesh))
+) -> tuple[Mesh, GroundTruth, dict]:
     report: dict = {}
 
     R = np.eye(3)
@@ -38,8 +35,7 @@ def apply_pose_perturbation(
     # Rodrigues rotation matrices are always proper rotations (det = +1, never
     # a reflection), so face winding never needs fixing here.
     transformed = (mesh.vertices @ R.T) + t
-    perturbed_mesh.parent.mkdir(parents=True, exist_ok=True)
-    write_stl(Mesh(vertices=transformed, faces=mesh.faces), str(perturbed_mesh))
+    new_mesh = Mesh(vertices=transformed, faces=mesh.faces)
 
     origin_before = np.array(ground_truth.origin_before, dtype=float)
     axis_before = np.array(ground_truth.axis_before, dtype=float)
@@ -58,4 +54,4 @@ def apply_pose_perturbation(
         transform_matrix_4x4=T.tolist(),
         shape_pca_coefficients=ground_truth.shape_pca_coefficients,
     )
-    return updated, report
+    return new_mesh, updated, report

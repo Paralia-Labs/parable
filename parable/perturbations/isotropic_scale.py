@@ -1,27 +1,22 @@
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 
-from paradigm.api import Mesh, read_mesh, write_stl
+from paradigm.api import Mesh
 from parable.config import PerturbationConfig
 from parable.types import GroundTruth
 
 
 def apply_isotropic_scale_perturbation(
-    input_mesh: Path,
-    output_mesh: Path,
+    mesh: Mesh,
     ground_truth: GroundTruth,
     rng: np.random.Generator,
     config: PerturbationConfig,
-) -> tuple[GroundTruth, dict]:
-    mesh = read_mesh(str(input_mesh))
+) -> tuple[Mesh, GroundTruth, dict]:
     report: dict = {}
 
     if not config.isotropic_scale.enabled:
-        output_mesh.parent.mkdir(parents=True, exist_ok=True)
-        write_stl(mesh, str(output_mesh))
-        return ground_truth, report
+        return mesh, ground_truth, report
 
     scale = float(rng.uniform(
         config.isotropic_scale.min_factor,
@@ -56,7 +51,6 @@ def apply_isotropic_scale_perturbation(
 
     report["scale_factor"] = scale
 
-    output_mesh.parent.mkdir(parents=True, exist_ok=True)
-    write_stl(Mesh(vertices=scaled_vertices, faces=mesh.faces), str(output_mesh))
+    new_mesh = Mesh(vertices=scaled_vertices, faces=mesh.faces)
 
-    return updated, report
+    return new_mesh, updated, report
