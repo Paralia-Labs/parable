@@ -182,10 +182,12 @@ The Website's `/apps/parable` embed talks to a parable Railway service exactly t
 
 Runs on the hosted service are ephemeral (lost on restart/redeploy, same as paradigm's own uploaded meshes) and shared across every authenticated user — there's no per-user isolation, matching how paradigm's hosted compute already works today. Neither of those is a code limitation to fix later without a product decision first (persistent storage, per-user run scoping) — they were confirmed as the intended v1 behavior when this was designed.
 
-## Where this is headed (not built yet)
+## Where this is headed (confirmed next direction)
 
-Parable's eventual scope is a full synthetic-data test bench for paradigm, described here so today's data shapes don't need reworking later:
+Generation (both local and hosted) and the multi-tab review viewer are done — the confirmed next phase is **more perturbations**, plumbed all the way through into the data readouts (manifest, ground truth, viewer), not just added to the generator in isolation:
 
 - **Defect injection**: named, parameterized perturbation families beyond pose — mesh-integrity defects (holes, non-manifold edges, self-intersections, orphan fragments), scan-boundary defects (jagged/tilted proximal rim, missing bands), and point-cloud/SDF defects (noise, outliers, decimation). Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable.
 - **Per-stage evaluation**: today's metrics are origin/axis error only. The plan is to score each of paradigm's pipeline stages independently (alignment residuals, cap/proximal-detection correctness, cut-plane quality, watertightness, SDF sign correctness) instead of one pass/fail number.
 - **Review UI** (built — see `viewer/`): the current version's card grid, thumbnails, and filters cover pose-only recipes (seed, rotation, translation) and one pass/fail number. Per-stage pass/fail and defect recipes will slot into the same grid once the two items above land — the card/filter/sort machinery isn't expected to need reworking, just more columns to filter on.
+
+See `CLAUDE.md`'s **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose does, versus ones that don't and need their own reporting shape) before starting on any of the above.
