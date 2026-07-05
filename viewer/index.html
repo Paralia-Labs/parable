@@ -255,6 +255,10 @@
         <labeled-slider name="scale-max" label="Scale factor max" min="0.5" max="1.5" step="0.01" value="1.5" decimals="2"></labeled-slider>
         <labeled-slider name="reduction-min" label="Decimation reduction min" min="0" max="1" step="0.05" value="0" decimals="2"></labeled-slider>
         <labeled-slider name="reduction-max" label="Decimation reduction max" min="0" max="1" step="0.05" value="1" decimals="2"></labeled-slider>
+        <labeled-slider name="hole-count-min" label="Hole count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
+        <labeled-slider name="hole-count-max" label="Hole count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
+        <labeled-slider name="hole-length-min" label="Hole length min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="hole-length-max" label="Hole length max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
         <labeled-slider name="noise-min" label="Noise sigma min (mm)" min="0" max="5" step="0.1" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="noise-max" label="Noise sigma max (mm)" min="0" max="5" step="0.1" value="5" decimals="1"></labeled-slider>
       </div>
@@ -275,6 +279,8 @@
           <option value="largest_translation">Largest translation</option>
           <option value="largest_scale_delta">Largest scale delta</option>
           <option value="largest_decimation">Largest decimation</option>
+          <option value="largest_hole_count">Largest hole count</option>
+          <option value="largest_hole_length">Largest hole length</option>
           <option value="largest_noise">Largest noise sigma</option>
           <option value="runtime">Runtime (slowest first)</option>
           <option value="case_id">Case ID</option>
@@ -383,6 +389,23 @@
           </label>
         </div>
 
+        <div class="rail-heading">Mesh hole perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="mesh_hole_enabled">enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Min count</span>
+            <input class="cs-input" type="number" name="mesh_hole_min_count" value="0" step="1">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max count</span>
+            <input class="cs-input" type="number" name="mesh_hole_max_count" value="3" step="1">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max length (mm)</span>
+            <input class="cs-input" type="number" name="mesh_hole_max_length_mm" value="10.0" step="0.5">
+          </label>
+        </div>
+
         <div class="rail-heading">Gaussian surface noise perturbation</div>
         <div class="perturb-row">
           <chip-toggle data-key="gaussian_noise_enabled">enabled</chip-toggle>
@@ -468,6 +491,7 @@
         <div class="legend">
           <span><span class="dot" style="background:#4fd6a0"></span>ground truth</span>
           <span><span class="dot" style="background:#ff7a45"></span>recovered</span>
+          <span><span class="dot" style="background:#ff00ff"></span>boundary edge</span>
         </div>
       </div>
       <div class="detail-sections" id="detail-sections"></div>
@@ -611,6 +635,8 @@ function normalizeRow(headers, cells) {
     translation_mm_magnitude: vec ? Math.hypot(vec[0], vec[1], vec[2]) : null,
     scale_factor: num(obj.scale_factor),
     decimation_reduction: num(obj.decimation_reduction),
+    mesh_hole_count: num(obj.mesh_hole_count),
+    mesh_hole_max_length_mm: num(obj.mesh_hole_max_length_mm),
     noise_sigma_mm: num(obj.noise_sigma_mm),
     // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
@@ -760,6 +786,18 @@ function addAxisMarker(scene, origin, axis, color, length) {
   return [sphere, arrow];
 }
 
+// mesh_hole's boundary_edges are raw coordinate pairs (not vertex indices --
+// STLLoader produces a non-indexed triangle soup, so indices from parable's
+// internal Mesh wouldn't correspond to anything here).
+function addBoundaryEdgeHighlight(group, edges) {
+  const positions = [];
+  for (const [a, b] of edges) positions.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  const material = new THREE.LineBasicMaterial({ color: 0xff00ff });
+  group.add(new THREE.LineSegments(geometry, material));
+}
+
 /* ==========================================================================
    Per-tab state
    ========================================================================== */
@@ -776,7 +814,9 @@ class RunTab {
     this.runMeta = { paradigm_mode: null };
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1, noiseSigmaMin: 0, noiseSigmaMax: 5,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
+      holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
+      noiseSigmaMin: 0, noiseSigmaMax: 5,
     };
     this.failureStages = [];
 
@@ -784,7 +824,9 @@ class RunTab {
     this.filters = {
       status: new Set(["pass", "near", "fail", "stub"]),
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1, noiseSigmaMin: 0, noiseSigmaMax: 5,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
+      holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
+      noiseSigmaMin: 0, noiseSigmaMax: 5,
       failureStage: "",
     };
     this.sortKey = "worst_origin";
@@ -825,6 +867,8 @@ async function loadRunData(tab) {
     const translations = tab.allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
     const scaleFactors = tab.allRows.map(r => r.scale_factor).filter(v => v !== null);
     const decimations = tab.allRows.map(r => r.decimation_reduction).filter(v => v !== null);
+    const holeCounts = tab.allRows.map(r => r.mesh_hole_count).filter(v => v !== null);
+    const holeLengths = tab.allRows.map(r => r.mesh_hole_max_length_mm).filter(v => v !== null);
     const noiseSigmas = tab.allRows.map(r => r.noise_sigma_mm).filter(v => v !== null);
     tab.dataBounds = {
       rotationMin: rotations.length ? Math.min(...rotations) : 0,
@@ -835,6 +879,10 @@ async function loadRunData(tab) {
       scaleFactorMax: scaleFactors.length ? Math.max(...scaleFactors) : 1.5,
       decimationMin: decimations.length ? Math.min(...decimations) : 0,
       decimationMax: decimations.length ? Math.max(...decimations) : 1,
+      holeCountMin: holeCounts.length ? Math.min(...holeCounts) : 0,
+      holeCountMax: holeCounts.length ? Math.max(...holeCounts) : 3,
+      holeLengthMin: holeLengths.length ? Math.min(...holeLengths) : 0,
+      holeLengthMax: holeLengths.length ? Math.max(...holeLengths) : 10,
       noiseSigmaMin: noiseSigmas.length ? Math.min(...noiseSigmas) : 0,
       noiseSigmaMax: noiseSigmas.length ? Math.max(...noiseSigmas) : 5,
     };
@@ -846,6 +894,10 @@ async function loadRunData(tab) {
     tab.filters.scaleFactorMax = tab.dataBounds.scaleFactorMax;
     tab.filters.decimationMin = tab.dataBounds.decimationMin;
     tab.filters.decimationMax = tab.dataBounds.decimationMax;
+    tab.filters.holeCountMin = tab.dataBounds.holeCountMin;
+    tab.filters.holeCountMax = tab.dataBounds.holeCountMax;
+    tab.filters.holeLengthMin = tab.dataBounds.holeLengthMin;
+    tab.filters.holeLengthMax = tab.dataBounds.holeLengthMax;
     tab.filters.noiseSigmaMin = tab.dataBounds.noiseSigmaMin;
     tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
@@ -1024,6 +1076,10 @@ function syncControlsToTab(tab) {
   setSlider("scale-max", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMax);
   setSlider("reduction-min", b.decimationMin, b.decimationMax, tab.filters.decimationMin);
   setSlider("reduction-max", b.decimationMin, b.decimationMax, tab.filters.decimationMax);
+  setSlider("hole-count-min", b.holeCountMin, b.holeCountMax, tab.filters.holeCountMin);
+  setSlider("hole-count-max", b.holeCountMin, b.holeCountMax, tab.filters.holeCountMax);
+  setSlider("hole-length-min", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMin);
+  setSlider("hole-length-max", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMax);
   setSlider("noise-min", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMin);
   setSlider("noise-max", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMax);
 
@@ -1065,6 +1121,14 @@ function applyFilters(tab, classified) {
         (row.decimation_reduction < tab.filters.decimationMin || row.decimation_reduction > tab.filters.decimationMax)) {
       return false;
     }
+    if (row.mesh_hole_count !== null &&
+        (row.mesh_hole_count < tab.filters.holeCountMin || row.mesh_hole_count > tab.filters.holeCountMax)) {
+      return false;
+    }
+    if (row.mesh_hole_max_length_mm !== null &&
+        (row.mesh_hole_max_length_mm < tab.filters.holeLengthMin || row.mesh_hole_max_length_mm > tab.filters.holeLengthMax)) {
+      return false;
+    }
     if (row.noise_sigma_mm !== null &&
         (row.noise_sigma_mm < tab.filters.noiseSigmaMin || row.noise_sigma_mm > tab.filters.noiseSigmaMax)) {
       return false;
@@ -1089,6 +1153,8 @@ function applySort(tab, classified) {
     largest_translation: withNullsLast(r => r.translation_mm_magnitude),
     largest_scale_delta: withNullsLast(r => r.scale_factor === null ? null : Math.abs(r.scale_factor - 1)),
     largest_decimation: withNullsLast(r => r.decimation_reduction),
+    largest_hole_count: withNullsLast(r => r.mesh_hole_count),
+    largest_hole_length: withNullsLast(r => r.mesh_hole_max_length_mm),
     largest_noise: withNullsLast(r => r.noise_sigma_mm),
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
@@ -1276,6 +1342,7 @@ function renderGrid(tab) {
           <span>translation: ${fmt(row.translation_mm_magnitude)}mm</span>
           ${row.scale_factor !== null ? `<span>scale: ${fmt(row.scale_factor, 3)}x</span>` : ""}
           ${row.decimation_reduction !== null ? `<span>decimation: ${fmt(row.decimation_reduction, 2)}</span>` : ""}
+          ${row.mesh_hole_count !== null ? `<span>holes: ${row.mesh_hole_count}</span>` : ""}
           ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
           ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
         </div>
@@ -1360,15 +1427,23 @@ async function renderDetail(tab) {
 
     // Overlay markers, once detail JSON is available
     const detail = await fetchCaseDetail(tab, caseId);
-    if (detail && detail !== "unavailable" && document.getElementById("overlay-toggle").on) {
+    if (detail && detail !== "unavailable") {
       detailMarkerGroup = new THREE.Group();
-      const gt = detail.case.ground_truth;
-      if (gt && gt.origin_after && gt.axis_after) {
-        addAxisMarker(detailMarkerGroup, gt.origin_after, gt.axis_after, 0x4fd6a0, radius * 1.1);
+      if (document.getElementById("overlay-toggle").on) {
+        const gt = detail.case.ground_truth;
+        if (gt && gt.origin_after && gt.axis_after) {
+          addAxisMarker(detailMarkerGroup, gt.origin_after, gt.axis_after, 0x4fd6a0, radius * 1.1);
+        }
+        const pr = detail.paradigmResult;
+        if (pr && pr.recovered_origin && pr.recovered_axis) {
+          addAxisMarker(detailMarkerGroup, pr.recovered_origin, pr.recovered_axis, 0xff7a45, radius * 1.1);
+        }
       }
-      const pr = detail.paradigmResult;
-      if (pr && pr.recovered_origin && pr.recovered_axis) {
-        addAxisMarker(detailMarkerGroup, pr.recovered_origin, pr.recovered_axis, 0xff7a45, radius * 1.1);
+      // Not gated behind the GT/recovered overlay toggle -- this is mesh-quality
+      // inspection (does the mesh have holes?), not a pose ground-truth overlay.
+      const meshHole = (detail.case.defect_report || {}).mesh_hole;
+      if (meshHole && meshHole.boundary_edges && meshHole.boundary_edges.length) {
+        addBoundaryEdgeHighlight(detailMarkerGroup, meshHole.boundary_edges);
       }
       detailScene.add(detailMarkerGroup);
     }
@@ -1425,6 +1500,7 @@ async function renderDetailSections(tab, caseId) {
   const pose = dr.pose || {};
   const scale = dr.isotropic_scale || {};
   const decimation = dr.mesh_decimation || {};
+  const meshHole = dr.mesh_hole || {};
   const noise = dr.gaussian_surface_noise || {};
 
   const defectSection = `
@@ -1438,12 +1514,14 @@ async function renderDetailSections(tab, caseId) {
         ${decimation.reduction !== undefined ? `<dt>decimation reduction</dt><dd>${decimation.reduction.toFixed(3)}</dd>` : ""}
         ${decimation.faces_before !== undefined ? `<dt>faces before</dt><dd>${decimation.faces_before}</dd>` : ""}
         ${decimation.faces_after !== undefined ? `<dt>faces after</dt><dd>${decimation.faces_after}</dd>` : ""}
+        ${meshHole.num_holes !== undefined ? `<dt>hole count</dt><dd>${meshHole.num_holes}</dd>` : ""}
+        ${meshHole.boundary_edge_count !== undefined ? `<dt>boundary edges</dt><dd>${meshHole.boundary_edge_count}</dd>` : ""}
         ${noise.sigma_mm !== undefined ? `<dt>noise sigma</dt><dd>${noise.sigma_mm}mm</dd>` : ""}
         ${noise.clip_mm != null ? `<dt>noise clip</dt><dd>${noise.clip_mm}mm</dd>` : ""}
         ${noise.mean_noise_magnitude_mm !== undefined ? `<dt>mean noise magnitude</dt><dd>${noise.mean_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
         ${noise.max_noise_magnitude_mm !== undefined ? `<dt>max noise magnitude</dt><dd>${noise.max_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
       </dl>
-      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(meshHole).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
     </div>`;
 
   const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
@@ -1506,6 +1584,12 @@ function buildRunConfigFromForm(form) {
         enabled: !!document.querySelector('chip-toggle[data-key="mesh_decimation_enabled"]').on,
         min_reduction: parseFloat(data.get("mesh_decimation_min_reduction")) || 0,
         max_reduction: parseFloat(data.get("mesh_decimation_max_reduction")) || 0,
+      },
+      mesh_hole: {
+        enabled: !!document.querySelector('chip-toggle[data-key="mesh_hole_enabled"]').on,
+        min_count: parseInt(data.get("mesh_hole_min_count"), 10) || 0,
+        max_count: parseInt(data.get("mesh_hole_max_count"), 10) || 0,
+        max_length_mm: parseFloat(data.get("mesh_hole_max_length_mm")) || 0,
       },
       gaussian_surface_noise: {
         enabled: !!document.querySelector('chip-toggle[data-key="gaussian_noise_enabled"]').on,
@@ -1640,6 +1724,8 @@ for (const [name, prop] of [
   ["translation-min", "translationMin"], ["translation-max", "translationMax"],
   ["scale-min", "scaleFactorMin"], ["scale-max", "scaleFactorMax"],
   ["reduction-min", "decimationMin"], ["reduction-max", "decimationMax"],
+  ["hole-count-min", "holeCountMin"], ["hole-count-max", "holeCountMax"],
+  ["hole-length-min", "holeLengthMin"], ["hole-length-max", "holeLengthMax"],
   ["noise-min", "noiseSigmaMin"], ["noise-max", "noiseSigmaMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {

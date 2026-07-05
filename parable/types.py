@@ -24,6 +24,7 @@ class CasePaths:
     pose_mesh: Path
     scale_mesh: Path
     decimation_mesh: Path
+    mesh_hole_mesh: Path
     perturbed_mesh: Path
     paradigm_result: Path
     metrics: Path
@@ -39,6 +40,7 @@ class SyntheticCase:
     scale_seed: int
     noise_seed: int
     decimation_seed: int
+    mesh_hole_seed: int
     paths: CasePaths
     ground_truth: GroundTruth
     defect_report: dict[str, Any] = field(default_factory=dict)
