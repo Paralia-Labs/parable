@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 import yaml
 
 
@@ -15,9 +15,39 @@ class RotationConfig(BaseModel):
     max_degrees: float = 30.0
 
 
+class IsotropicScaleConfig(BaseModel):
+    enabled: bool = False
+    min_factor: float = 0.95
+    max_factor: float = 1.05
+
+    @model_validator(mode="after")
+    def _check_range(self):
+        if self.min_factor <= 0:
+            raise ValueError("min_factor must be positive")
+        if self.min_factor > self.max_factor:
+            raise ValueError("min_factor must be <= max_factor")
+        return self
+
+
+class GaussianSurfaceNoiseConfig(BaseModel):
+    enabled: bool = False
+    sigma_mm: float = 0.5
+    clip_mm: float | None = 2.0
+
+    @model_validator(mode="after")
+    def _check_values(self):
+        if self.sigma_mm <= 0:
+            raise ValueError("sigma_mm must be positive")
+        if self.clip_mm is not None and self.clip_mm <= 0:
+            raise ValueError("clip_mm must be positive when set")
+        return self
+
+
 class PerturbationConfig(BaseModel):
     translation: TranslationConfig = Field(default_factory=TranslationConfig)
     rotation: RotationConfig = Field(default_factory=RotationConfig)
+    isotropic_scale: IsotropicScaleConfig = Field(default_factory=IsotropicScaleConfig)
+    gaussian_surface_noise: GaussianSurfaceNoiseConfig = Field(default_factory=GaussianSurfaceNoiseConfig)
 
 
 class ShapeConfig(BaseModel):

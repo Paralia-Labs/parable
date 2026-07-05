@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "recovered_origin": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "recovered_axis": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "failure_stage": null,
+  "failure_reason": null,
+  "runtime_seconds": 1.00000761449337e-06,
+  "artifacts": {},
+  "raw_metrics": {
+    "mode": "stub"
+  }
+}

@@ -251,6 +251,10 @@
         <labeled-slider name="rotation-max" label="Rotation max (°)" min="0" max="30" step="0.5" value="30" decimals="1"></labeled-slider>
         <labeled-slider name="translation-min" label="Translation min (mm)" min="0" max="100" step="0.5" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="translation-max" label="Translation max (mm)" min="0" max="100" step="0.5" value="100" decimals="1"></labeled-slider>
+        <labeled-slider name="scale-min" label="Scale factor min" min="0.5" max="1.5" step="0.01" value="0.5" decimals="2"></labeled-slider>
+        <labeled-slider name="scale-max" label="Scale factor max" min="0.5" max="1.5" step="0.01" value="1.5" decimals="2"></labeled-slider>
+        <labeled-slider name="noise-min" label="Noise sigma min (mm)" min="0" max="5" step="0.1" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="noise-max" label="Noise sigma max (mm)" min="0" max="5" step="0.1" value="5" decimals="1"></labeled-slider>
       </div>
 
       <div class="rail-heading">Failure stage</div>
@@ -267,6 +271,8 @@
           <option value="worst_axis">Worst axis error</option>
           <option value="largest_rotation">Largest rotation</option>
           <option value="largest_translation">Largest translation</option>
+          <option value="largest_scale_delta">Largest scale delta</option>
+          <option value="largest_noise">Largest noise sigma</option>
           <option value="runtime">Runtime (slowest first)</option>
           <option value="case_id">Case ID</option>
         </select>
@@ -337,6 +343,32 @@
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Max abs (mm)</span>
             <input class="cs-input" type="number" name="translation_max_abs_mm" value="100" step="1">
+          </label>
+        </div>
+
+        <div class="rail-heading">Isotropic scale perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="isotropic_scale_enabled">enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Min factor</span>
+            <input class="cs-input" type="number" name="isotropic_scale_min_factor" value="0.95" step="0.01">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max factor</span>
+            <input class="cs-input" type="number" name="isotropic_scale_max_factor" value="1.05" step="0.01">
+          </label>
+        </div>
+
+        <div class="rail-heading">Gaussian surface noise perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="gaussian_noise_enabled">enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Sigma (mm)</span>
+            <input class="cs-input" type="number" name="gaussian_noise_sigma_mm" value="0.5" step="0.1">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Clip (mm, blank = none)</span>
+            <input class="cs-input" type="number" name="gaussian_noise_clip_mm" value="2.0" step="0.1">
           </label>
         </div>
 
@@ -549,6 +581,8 @@ function normalizeRow(headers, cells) {
     rotation_degrees: num(obj.rotation_degrees),
     translation_mm: vec,
     translation_mm_magnitude: vec ? Math.hypot(vec[0], vec[1], vec[2]) : null,
+    scale_factor: num(obj.scale_factor),
+    noise_sigma_mm: num(obj.noise_sigma_mm),
     // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
     origin_error_mm: num(obj.origin_error_mm),
@@ -710,13 +744,17 @@ class RunTab {
 
     this.allRows = [];
     this.runMeta = { paradigm_mode: null };
-    this.dataBounds = { rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100 };
+    this.dataBounds = {
+      rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, noiseSigmaMin: 0, noiseSigmaMax: 5,
+    };
     this.failureStages = [];
 
     this.thresholds = { originPassMax: 5, originFailMin: 15, axisPassMax: 5, axisFailMin: 15 };
     this.filters = {
       status: new Set(["pass", "near", "fail", "stub"]),
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
+      scaleFactorMin: 0.5, scaleFactorMax: 1.5, noiseSigmaMin: 0, noiseSigmaMax: 5,
       failureStage: "",
     };
     this.sortKey = "worst_origin";
@@ -755,16 +793,26 @@ async function loadRunData(tab) {
 
     const rotations = tab.allRows.map(r => r.rotation_degrees).filter(v => v !== null).map(Math.abs);
     const translations = tab.allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
+    const scaleFactors = tab.allRows.map(r => r.scale_factor).filter(v => v !== null);
+    const noiseSigmas = tab.allRows.map(r => r.noise_sigma_mm).filter(v => v !== null);
     tab.dataBounds = {
       rotationMin: rotations.length ? Math.min(...rotations) : 0,
       rotationMax: rotations.length ? Math.max(...rotations) : 30,
       translationMin: translations.length ? Math.min(...translations) : 0,
       translationMax: translations.length ? Math.max(...translations) : 100,
+      scaleFactorMin: scaleFactors.length ? Math.min(...scaleFactors) : 0.5,
+      scaleFactorMax: scaleFactors.length ? Math.max(...scaleFactors) : 1.5,
+      noiseSigmaMin: noiseSigmas.length ? Math.min(...noiseSigmas) : 0,
+      noiseSigmaMax: noiseSigmas.length ? Math.max(...noiseSigmas) : 5,
     };
     tab.filters.rotationMin = tab.dataBounds.rotationMin;
     tab.filters.rotationMax = tab.dataBounds.rotationMax;
     tab.filters.translationMin = tab.dataBounds.translationMin;
     tab.filters.translationMax = tab.dataBounds.translationMax;
+    tab.filters.scaleFactorMin = tab.dataBounds.scaleFactorMin;
+    tab.filters.scaleFactorMax = tab.dataBounds.scaleFactorMax;
+    tab.filters.noiseSigmaMin = tab.dataBounds.noiseSigmaMin;
+    tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
 
     // Don't stomp a terminal canceled/failed status just because data loaded fine.
@@ -937,6 +985,10 @@ function syncControlsToTab(tab) {
   setSlider("rotation-max", b.rotationMin, b.rotationMax, tab.filters.rotationMax);
   setSlider("translation-min", b.translationMin, b.translationMax, tab.filters.translationMin);
   setSlider("translation-max", b.translationMin, b.translationMax, tab.filters.translationMax);
+  setSlider("scale-min", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMin);
+  setSlider("scale-max", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMax);
+  setSlider("noise-min", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMin);
+  setSlider("noise-max", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMax);
 
   for (const key of ["pass", "near", "fail", "stub"]) {
     setChip(`#status-chips chip-toggle[data-key="${key}"]`, tab.filters.status.has(key));
@@ -968,6 +1020,14 @@ function applyFilters(tab, classified) {
         (row.translation_mm_magnitude < tab.filters.translationMin || row.translation_mm_magnitude > tab.filters.translationMax)) {
       return false;
     }
+    if (row.scale_factor !== null &&
+        (row.scale_factor < tab.filters.scaleFactorMin || row.scale_factor > tab.filters.scaleFactorMax)) {
+      return false;
+    }
+    if (row.noise_sigma_mm !== null &&
+        (row.noise_sigma_mm < tab.filters.noiseSigmaMin || row.noise_sigma_mm > tab.filters.noiseSigmaMax)) {
+      return false;
+    }
     if (tab.filters.failureStage && row.failure_stage !== tab.filters.failureStage) return false;
     return true;
   });
@@ -986,6 +1046,8 @@ function applySort(tab, classified) {
     worst_axis: withNullsLast(r => r.axis_error_degrees),
     largest_rotation: withNullsLast(r => r.rotation_degrees === null ? null : Math.abs(r.rotation_degrees)),
     largest_translation: withNullsLast(r => r.translation_mm_magnitude),
+    largest_scale_delta: withNullsLast(r => r.scale_factor === null ? null : Math.abs(r.scale_factor - 1)),
+    largest_noise: withNullsLast(r => r.noise_sigma_mm),
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
   };
@@ -1172,6 +1234,8 @@ function renderGrid(tab) {
           <span>axis error: ${fmt(row.axis_error_degrees)}°</span>
           <span>rotation: ${fmt(row.rotation_degrees)}°</span>
           <span>translation: ${fmt(row.translation_mm_magnitude)}mm</span>
+          ${row.scale_factor !== null ? `<span>scale: ${fmt(row.scale_factor, 3)}x</span>` : ""}
+          ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
           ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
         </div>
       </div>
@@ -1317,15 +1381,24 @@ async function renderDetailSections(tab, caseId) {
       ${gt.shape_pca_coefficients ? `<div style="margin-top:8px;"><div class="rail-heading">PCA coefficients</div><div class="pca-list">${gt.shape_pca_coefficients.map(v => v.toFixed(2)).join(", ")}</div></div>` : ""}
     </div>`;
 
+  const pose = dr.pose || {};
+  const scale = dr.isotropic_scale || {};
+  const noise = dr.gaussian_surface_noise || {};
+
   const defectSection = `
     <div class="cs-card">
       <h3>Defect report</h3>
       <dl class="kv">
-        ${dr.rotation_degrees !== undefined ? `<dt>rotation</dt><dd>${dr.rotation_degrees.toFixed(2)}°</dd>` : ""}
-        ${dr.rotation_axis !== undefined ? `<dt>rotation axis</dt><dd>${vecStr(dr.rotation_axis)}</dd>` : ""}
-        ${dr.translation_mm !== undefined ? `<dt>translation</dt><dd>${vecStr(dr.translation_mm)}</dd>` : ""}
+        ${pose.rotation_degrees !== undefined ? `<dt>rotation</dt><dd>${pose.rotation_degrees.toFixed(2)}°</dd>` : ""}
+        ${pose.rotation_axis !== undefined ? `<dt>rotation axis</dt><dd>${vecStr(pose.rotation_axis)}</dd>` : ""}
+        ${pose.translation_mm !== undefined ? `<dt>translation</dt><dd>${vecStr(pose.translation_mm)}</dd>` : ""}
+        ${scale.scale_factor !== undefined ? `<dt>scale factor</dt><dd>${scale.scale_factor.toFixed(4)}</dd>` : ""}
+        ${noise.sigma_mm !== undefined ? `<dt>noise sigma</dt><dd>${noise.sigma_mm}mm</dd>` : ""}
+        ${noise.clip_mm != null ? `<dt>noise clip</dt><dd>${noise.clip_mm}mm</dd>` : ""}
+        ${noise.mean_noise_magnitude_mm !== undefined ? `<dt>mean noise magnitude</dt><dd>${noise.mean_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
+        ${noise.max_noise_magnitude_mm !== undefined ? `<dt>max noise magnitude</dt><dd>${noise.max_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
       </dl>
-      ${Object.keys(dr).length === 0 ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
     </div>`;
 
   const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
@@ -1376,6 +1449,16 @@ function buildRunConfigFromForm(form) {
       translation: {
         enabled: !!document.querySelector('chip-toggle[data-key="translation_enabled"]').on,
         max_abs_mm: parseFloat(data.get("translation_max_abs_mm")) || 0,
+      },
+      isotropic_scale: {
+        enabled: !!document.querySelector('chip-toggle[data-key="isotropic_scale_enabled"]').on,
+        min_factor: parseFloat(data.get("isotropic_scale_min_factor")) || 0,
+        max_factor: parseFloat(data.get("isotropic_scale_max_factor")) || 0,
+      },
+      gaussian_surface_noise: {
+        enabled: !!document.querySelector('chip-toggle[data-key="gaussian_noise_enabled"]').on,
+        sigma_mm: parseFloat(data.get("gaussian_noise_sigma_mm")) || 0,
+        clip_mm: data.get("gaussian_noise_clip_mm") ? parseFloat(data.get("gaussian_noise_clip_mm")) : null,
       },
     },
     paradigm: {
@@ -1502,6 +1585,8 @@ for (const [name, prop] of [
 for (const [name, prop] of [
   ["rotation-min", "rotationMin"], ["rotation-max", "rotationMax"],
   ["translation-min", "translationMin"], ["translation-max", "translationMax"],
+  ["scale-min", "scaleFactorMin"], ["scale-max", "scaleFactorMax"],
+  ["noise-min", "noiseSigmaMin"], ["noise-max", "noiseSigmaMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
     const tab = activeTab(); if (!tab) return;
