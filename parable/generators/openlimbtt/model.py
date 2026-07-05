@@ -125,6 +125,12 @@ def reconstruct(seed: int) -> ReconstructedLimb:
     # axis), not just the first two.
     recon = mean_raw + np.einsum("kij,k->ij", modes, full_coeffs)
 
+    # Mean-Limb.stl / Components16.npy are meter-scale, but everything downstream
+    # (parable's perturbation magnitudes, paradigm's core/sdf.py voxel_size/pad/
+    # epsilon constants, evaluation's origin_error_mm) assumes millimeters.
+    # Convert once here rather than patching every mm-labeled consumer.
+    recon = recon * 1000.0
+
     skin_mesh = weld_triangle_soup(recon[:_SKIN_RAW_VERTEX_SPLIT])
     bone_mesh = weld_triangle_soup(recon[_SKIN_RAW_VERTEX_SPLIT:])
 
