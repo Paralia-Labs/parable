@@ -1270,8 +1270,6 @@ function renderGrid(tab) {
       <div class="cs-variant-card__thumb">
         <div class="placeholder">rendering…</div>
         <div class="cs-variant-card__hover-detail">
-          <span>${row.case_id}</span>
-          <span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>
           <span>origin error: ${fmt(row.origin_error_mm)}mm</span>
           <span>axis error: ${fmt(row.axis_error_degrees)}°</span>
           <span>rotation: ${fmt(row.rotation_degrees)}°</span>
@@ -1659,6 +1657,16 @@ document.getElementById("sort-select").addEventListener("change", e => {
   const tab = activeTab(); if (!tab) return;
   tab.sortKey = e.target.value;
   renderGrid(tab);
+});
+
+// Card thumbnails are static PNGs with the background color baked in at
+// render time (renderThumbnailDataURL), unlike the live case-detail Three.js
+// scene (which re-applies its background via its own theme-change listener
+// in ensureDetailScene). Re-rendering the grid re-triggers the lazy
+// IntersectionObserver thumbnail pipeline with the current theme.
+themeToggleEl.addEventListener("theme-change", () => {
+  const tab = activeTab();
+  if (tab && tab.view === "grid") renderGrid(tab);
 });
 
 /* ==========================================================================
