@@ -97,12 +97,30 @@ class MeshHoleConfig(BaseModel):
         return self
 
 
+class MeshDuplicateFacesConfig(BaseModel):
+    enabled: bool = False
+    min_count: int = 0
+    max_count: int = 3
+    max_length_mm: float = 10.0
+
+    @model_validator(mode="after")
+    def _check_range(self):
+        if self.min_count < 0:
+            raise ValueError("min_count must be >= 0")
+        if self.min_count > self.max_count:
+            raise ValueError("min_count must be <= max_count")
+        if self.max_length_mm <= 0:
+            raise ValueError("max_length_mm must be positive")
+        return self
+
+
 class PerturbationConfig(BaseModel):
     translation: TranslationConfig = Field(default_factory=TranslationConfig)
     rotation: RotationConfig = Field(default_factory=RotationConfig)
     isotropic_scale: IsotropicScaleConfig = Field(default_factory=IsotropicScaleConfig)
     mesh_decimation: MeshDecimationConfig = Field(default_factory=MeshDecimationConfig)
     mesh_hole: MeshHoleConfig = Field(default_factory=MeshHoleConfig)
+    mesh_duplicate_faces: MeshDuplicateFacesConfig = Field(default_factory=MeshDuplicateFacesConfig)
     gaussian_surface_noise: GaussianSurfaceNoiseConfig = Field(default_factory=GaussianSurfaceNoiseConfig)
 
 

@@ -11,6 +11,7 @@ from parable.perturbations.pose import apply_pose_perturbation
 from parable.perturbations.isotropic_scale import apply_isotropic_scale_perturbation
 from parable.perturbations.mesh_decimation import apply_mesh_decimation_perturbation
 from parable.perturbations.mesh_hole import apply_mesh_hole_perturbation
+from parable.perturbations.mesh_duplicate_faces import apply_mesh_duplicate_faces_perturbation
 from parable.perturbations.gaussian_surface_noise import apply_gaussian_surface_noise_perturbation
 from parable.runners.paradigm_adapter import run_paradigm
 from parable.evaluation.metrics import evaluate_pose_recovery
@@ -27,6 +28,7 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
         scale_mesh=case_dir / "perturbed_scale.stl",
         decimation_mesh=case_dir / "perturbed_decimation.stl",
         mesh_hole_mesh=case_dir / "perturbed_mesh_hole.stl",
+        mesh_duplicate_faces_mesh=case_dir / "perturbed_mesh_duplicate_faces.stl",
         perturbed_mesh=case_dir / "perturbed_mesh.stl",
         paradigm_result=case_dir / "paradigm_result.json",
         metrics=case_dir / "metrics.json",
@@ -38,6 +40,7 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
 def _run_one_case(
     run_dir: Path, case_id: str,
     shape_seed: int, pose_seed: int, scale_seed: int, noise_seed: int, decimation_seed: int, mesh_hole_seed: int,
+    mesh_duplicate_faces_seed: int,
     cfg,
 ) -> dict:
     pose_rng = np.random.default_rng(pose_seed)
@@ -45,6 +48,7 @@ def _run_one_case(
     noise_rng = np.random.default_rng(noise_seed)
     decimation_rng = np.random.default_rng(decimation_seed)
     mesh_hole_rng = np.random.default_rng(mesh_hole_seed)
+    mesh_duplicate_faces_rng = np.random.default_rng(mesh_duplicate_faces_seed)
     paths = build_case_paths(run_dir, case_id, cfg.shape.save_bone_mesh)
 
     clean_mesh, pca_coefficients = generate_clean_limb(paths.clean_mesh, shape_seed, paths.bone_mesh)
@@ -56,8 +60,11 @@ def _run_one_case(
         scaled, gt, decimation_rng, cfg.perturbations,
     )
     holed, gt, mesh_hole_report = apply_mesh_hole_perturbation(decimated, gt, mesh_hole_rng, cfg.perturbations)
+    duplicated, gt, mesh_duplicate_faces_report = apply_mesh_duplicate_faces_perturbation(
+        holed, gt, mesh_duplicate_faces_rng, cfg.perturbations,
+    )
     final_mesh, gt, noise_report = apply_gaussian_surface_noise_perturbation(
-        holed, gt, noise_rng, cfg.perturbations,
+        duplicated, gt, noise_rng, cfg.perturbations,
     )
 
     # The perturbation chain above runs entirely in memory -- only the final
@@ -70,12 +77,14 @@ def _run_one_case(
         write_stl(scaled, str(paths.scale_mesh))
         write_stl(decimated, str(paths.decimation_mesh))
         write_stl(holed, str(paths.mesh_hole_mesh))
+        write_stl(duplicated, str(paths.mesh_duplicate_faces_mesh))
 
     defect_report = {
         "pose": pose_report,
         "isotropic_scale": scale_report,
         "mesh_decimation": decimation_report,
         "mesh_hole": mesh_hole_report,
+        "mesh_duplicate_faces": mesh_duplicate_faces_report,
         "gaussian_surface_noise": noise_report,
     }
 
@@ -87,6 +96,7 @@ def _run_one_case(
         noise_seed=noise_seed,
         decimation_seed=decimation_seed,
         mesh_hole_seed=mesh_hole_seed,
+        mesh_duplicate_faces_seed=mesh_duplicate_faces_seed,
         paths=paths,
         ground_truth=gt,
         defect_report=defect_report,
@@ -112,6 +122,7 @@ def _run_one_case(
         "noise_seed": noise_seed,
         "decimation_seed": decimation_seed,
         "mesh_hole_seed": mesh_hole_seed,
+        "mesh_duplicate_faces_seed": mesh_duplicate_faces_seed,
         "rotation_degrees": pose_report.get("rotation_degrees"),
         "translation_mm": pose_report.get("translation_mm"),
         "scale_factor": scale_report.get("scale_factor"),
@@ -119,6 +130,10 @@ def _run_one_case(
         "mesh_hole_count": mesh_hole_report.get("num_holes"),
         "mesh_hole_max_length_mm": max(
             (h["actual_length_mm"] for h in mesh_hole_report.get("holes", [])), default=None,
+        ),
+        "mesh_duplicate_faces_count": mesh_duplicate_faces_report.get("num_duplicates"),
+        "mesh_duplicate_faces_max_length_mm": max(
+            (d["actual_length_mm"] for d in mesh_duplicate_faces_report.get("duplicates", [])), default=None,
         ),
         "noise_sigma_mm": noise_report.get("sigma_mm"),
         "success": metrics["success"],
@@ -165,10 +180,12 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
         noise_seed = int(master_rng.integers(0, 2**31 - 1))
         decimation_seed = int(master_rng.integers(0, 2**31 - 1))
         mesh_hole_seed = int(master_rng.integers(0, 2**31 - 1))
+        mesh_duplicate_faces_seed = int(master_rng.integers(0, 2**31 - 1))
 
         try:
             row = _run_one_case(
-                run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, decimation_seed, mesh_hole_seed, cfg,
+                run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, decimation_seed, mesh_hole_seed,
+                mesh_duplicate_faces_seed, cfg,
             )
         except Exception as exc:
             # One case's unexpected failure shouldn't abort the rest of the
@@ -182,12 +199,15 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
                 "noise_seed": noise_seed,
                 "decimation_seed": decimation_seed,
                 "mesh_hole_seed": mesh_hole_seed,
+                "mesh_duplicate_faces_seed": mesh_duplicate_faces_seed,
                 "rotation_degrees": None,
                 "translation_mm": None,
                 "scale_factor": None,
                 "decimation_reduction": None,
                 "mesh_hole_count": None,
                 "mesh_hole_max_length_mm": None,
+                "mesh_duplicate_faces_count": None,
+                "mesh_duplicate_faces_max_length_mm": None,
                 "noise_sigma_mm": None,
                 "success": False,
                 "origin_error_mm": None,

@@ -259,6 +259,10 @@
         <labeled-slider name="hole-count-max" label="Hole count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
         <labeled-slider name="hole-length-min" label="Hole length min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="hole-length-max" label="Hole length max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
+        <labeled-slider name="duplicate-count-min" label="Duplicate count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
+        <labeled-slider name="duplicate-count-max" label="Duplicate count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
+        <labeled-slider name="duplicate-length-min" label="Duplicate length min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="duplicate-length-max" label="Duplicate length max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
         <labeled-slider name="noise-min" label="Noise sigma min (mm)" min="0" max="5" step="0.1" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="noise-max" label="Noise sigma max (mm)" min="0" max="5" step="0.1" value="5" decimals="1"></labeled-slider>
       </div>
@@ -281,6 +285,8 @@
           <option value="largest_decimation">Largest decimation</option>
           <option value="largest_hole_count">Largest hole count</option>
           <option value="largest_hole_length">Largest hole length</option>
+          <option value="largest_duplicate_count">Largest duplicate count</option>
+          <option value="largest_duplicate_length">Largest duplicate length</option>
           <option value="largest_noise">Largest noise sigma</option>
           <option value="runtime">Runtime (slowest first)</option>
           <option value="case_id">Case ID</option>
@@ -406,6 +412,23 @@
           </label>
         </div>
 
+        <div class="rail-heading">Mesh duplicate faces perturbation</div>
+        <div class="perturb-row">
+          <chip-toggle data-key="mesh_duplicate_faces_enabled">enabled</chip-toggle>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Min count</span>
+            <input class="cs-input" type="number" name="mesh_duplicate_faces_min_count" value="0" step="1">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max count</span>
+            <input class="cs-input" type="number" name="mesh_duplicate_faces_max_count" value="3" step="1">
+          </label>
+          <label class="cs-input-group" style="flex:1;">
+            <span class="cs-input-label">Max length (mm)</span>
+            <input class="cs-input" type="number" name="mesh_duplicate_faces_max_length_mm" value="10.0" step="0.5">
+          </label>
+        </div>
+
         <div class="rail-heading">Gaussian surface noise perturbation</div>
         <div class="perturb-row">
           <chip-toggle data-key="gaussian_noise_enabled">enabled</chip-toggle>
@@ -492,6 +515,7 @@
           <span><span class="dot" style="background:#4fd6a0"></span>ground truth</span>
           <span><span class="dot" style="background:#ff7a45"></span>recovered</span>
           <span><span class="dot" style="background:#ff00ff"></span>boundary edge</span>
+          <span><span class="dot" style="background:#ff6600"></span>duplicate faces</span>
         </div>
       </div>
       <div class="detail-sections" id="detail-sections"></div>
@@ -637,6 +661,8 @@ function normalizeRow(headers, cells) {
     decimation_reduction: num(obj.decimation_reduction),
     mesh_hole_count: num(obj.mesh_hole_count),
     mesh_hole_max_length_mm: num(obj.mesh_hole_max_length_mm),
+    mesh_duplicate_faces_count: num(obj.mesh_duplicate_faces_count),
+    mesh_duplicate_faces_max_length_mm: num(obj.mesh_duplicate_faces_max_length_mm),
     noise_sigma_mm: num(obj.noise_sigma_mm),
     // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
@@ -786,15 +812,16 @@ function addAxisMarker(scene, origin, axis, color, length) {
   return [sphere, arrow];
 }
 
-// mesh_hole's boundary_edges are raw coordinate pairs (not vertex indices --
-// STLLoader produces a non-indexed triangle soup, so indices from parable's
-// internal Mesh wouldn't correspond to anything here).
-function addBoundaryEdgeHighlight(group, edges) {
+// mesh_hole's boundary_edges (and mesh_duplicate_faces' duplicate_boundary_edges)
+// are raw coordinate pairs (not vertex indices -- STLLoader produces a
+// non-indexed triangle soup, so indices from parable's internal Mesh wouldn't
+// correspond to anything here).
+function addBoundaryEdgeHighlight(group, edges, color = 0xff00ff) {
   const positions = [];
   for (const [a, b] of edges) positions.push(a[0], a[1], a[2], b[0], b[1], b[2]);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  const material = new THREE.LineBasicMaterial({ color: 0xff00ff });
+  const material = new THREE.LineBasicMaterial({ color });
   group.add(new THREE.LineSegments(geometry, material));
 }
 
@@ -816,6 +843,7 @@ class RunTab {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
       scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
       holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
+      duplicateCountMin: 0, duplicateCountMax: 3, duplicateLengthMin: 0, duplicateLengthMax: 10,
       noiseSigmaMin: 0, noiseSigmaMax: 5,
     };
     this.failureStages = [];
@@ -826,6 +854,7 @@ class RunTab {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
       scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
       holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
+      duplicateCountMin: 0, duplicateCountMax: 3, duplicateLengthMin: 0, duplicateLengthMax: 10,
       noiseSigmaMin: 0, noiseSigmaMax: 5,
       failureStage: "",
     };
@@ -869,6 +898,8 @@ async function loadRunData(tab) {
     const decimations = tab.allRows.map(r => r.decimation_reduction).filter(v => v !== null);
     const holeCounts = tab.allRows.map(r => r.mesh_hole_count).filter(v => v !== null);
     const holeLengths = tab.allRows.map(r => r.mesh_hole_max_length_mm).filter(v => v !== null);
+    const duplicateCounts = tab.allRows.map(r => r.mesh_duplicate_faces_count).filter(v => v !== null);
+    const duplicateLengths = tab.allRows.map(r => r.mesh_duplicate_faces_max_length_mm).filter(v => v !== null);
     const noiseSigmas = tab.allRows.map(r => r.noise_sigma_mm).filter(v => v !== null);
     tab.dataBounds = {
       rotationMin: rotations.length ? Math.min(...rotations) : 0,
@@ -883,6 +914,10 @@ async function loadRunData(tab) {
       holeCountMax: holeCounts.length ? Math.max(...holeCounts) : 3,
       holeLengthMin: holeLengths.length ? Math.min(...holeLengths) : 0,
       holeLengthMax: holeLengths.length ? Math.max(...holeLengths) : 10,
+      duplicateCountMin: duplicateCounts.length ? Math.min(...duplicateCounts) : 0,
+      duplicateCountMax: duplicateCounts.length ? Math.max(...duplicateCounts) : 3,
+      duplicateLengthMin: duplicateLengths.length ? Math.min(...duplicateLengths) : 0,
+      duplicateLengthMax: duplicateLengths.length ? Math.max(...duplicateLengths) : 10,
       noiseSigmaMin: noiseSigmas.length ? Math.min(...noiseSigmas) : 0,
       noiseSigmaMax: noiseSigmas.length ? Math.max(...noiseSigmas) : 5,
     };
@@ -898,6 +933,10 @@ async function loadRunData(tab) {
     tab.filters.holeCountMax = tab.dataBounds.holeCountMax;
     tab.filters.holeLengthMin = tab.dataBounds.holeLengthMin;
     tab.filters.holeLengthMax = tab.dataBounds.holeLengthMax;
+    tab.filters.duplicateCountMin = tab.dataBounds.duplicateCountMin;
+    tab.filters.duplicateCountMax = tab.dataBounds.duplicateCountMax;
+    tab.filters.duplicateLengthMin = tab.dataBounds.duplicateLengthMin;
+    tab.filters.duplicateLengthMax = tab.dataBounds.duplicateLengthMax;
     tab.filters.noiseSigmaMin = tab.dataBounds.noiseSigmaMin;
     tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
@@ -1080,6 +1119,10 @@ function syncControlsToTab(tab) {
   setSlider("hole-count-max", b.holeCountMin, b.holeCountMax, tab.filters.holeCountMax);
   setSlider("hole-length-min", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMin);
   setSlider("hole-length-max", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMax);
+  setSlider("duplicate-count-min", b.duplicateCountMin, b.duplicateCountMax, tab.filters.duplicateCountMin);
+  setSlider("duplicate-count-max", b.duplicateCountMin, b.duplicateCountMax, tab.filters.duplicateCountMax);
+  setSlider("duplicate-length-min", b.duplicateLengthMin, b.duplicateLengthMax, tab.filters.duplicateLengthMin);
+  setSlider("duplicate-length-max", b.duplicateLengthMin, b.duplicateLengthMax, tab.filters.duplicateLengthMax);
   setSlider("noise-min", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMin);
   setSlider("noise-max", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMax);
 
@@ -1129,6 +1172,14 @@ function applyFilters(tab, classified) {
         (row.mesh_hole_max_length_mm < tab.filters.holeLengthMin || row.mesh_hole_max_length_mm > tab.filters.holeLengthMax)) {
       return false;
     }
+    if (row.mesh_duplicate_faces_count !== null &&
+        (row.mesh_duplicate_faces_count < tab.filters.duplicateCountMin || row.mesh_duplicate_faces_count > tab.filters.duplicateCountMax)) {
+      return false;
+    }
+    if (row.mesh_duplicate_faces_max_length_mm !== null &&
+        (row.mesh_duplicate_faces_max_length_mm < tab.filters.duplicateLengthMin || row.mesh_duplicate_faces_max_length_mm > tab.filters.duplicateLengthMax)) {
+      return false;
+    }
     if (row.noise_sigma_mm !== null &&
         (row.noise_sigma_mm < tab.filters.noiseSigmaMin || row.noise_sigma_mm > tab.filters.noiseSigmaMax)) {
       return false;
@@ -1155,6 +1206,8 @@ function applySort(tab, classified) {
     largest_decimation: withNullsLast(r => r.decimation_reduction),
     largest_hole_count: withNullsLast(r => r.mesh_hole_count),
     largest_hole_length: withNullsLast(r => r.mesh_hole_max_length_mm),
+    largest_duplicate_count: withNullsLast(r => r.mesh_duplicate_faces_count),
+    largest_duplicate_length: withNullsLast(r => r.mesh_duplicate_faces_max_length_mm),
     largest_noise: withNullsLast(r => r.noise_sigma_mm),
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
@@ -1343,6 +1396,7 @@ function renderGrid(tab) {
           ${row.scale_factor !== null ? `<span>scale: ${fmt(row.scale_factor, 3)}x</span>` : ""}
           ${row.decimation_reduction !== null ? `<span>decimation: ${fmt(row.decimation_reduction, 2)}</span>` : ""}
           ${row.mesh_hole_count !== null ? `<span>holes: ${row.mesh_hole_count}</span>` : ""}
+          ${row.mesh_duplicate_faces_count !== null ? `<span>duplicates: ${row.mesh_duplicate_faces_count}</span>` : ""}
           ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
           ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
         </div>
@@ -1453,6 +1507,10 @@ async function renderDetail(tab) {
       if (meshHole && meshHole.boundary_edges && meshHole.boundary_edges.length) {
         addBoundaryEdgeHighlight(detailMarkerGroup, meshHole.boundary_edges);
       }
+      const meshDuplicateFaces = (detail.case.defect_report || {}).mesh_duplicate_faces;
+      if (meshDuplicateFaces && meshDuplicateFaces.duplicate_boundary_edges && meshDuplicateFaces.duplicate_boundary_edges.length) {
+        addBoundaryEdgeHighlight(detailMarkerGroup, meshDuplicateFaces.duplicate_boundary_edges, 0xff6600);
+      }
       detailScene.add(detailMarkerGroup);
     }
   } catch (e) {
@@ -1511,6 +1569,7 @@ async function renderDetailSections(tab, caseId, expectedToken) {
   const scale = dr.isotropic_scale || {};
   const decimation = dr.mesh_decimation || {};
   const meshHole = dr.mesh_hole || {};
+  const meshDuplicateFaces = dr.mesh_duplicate_faces || {};
   const noise = dr.gaussian_surface_noise || {};
 
   const defectSection = `
@@ -1526,12 +1585,14 @@ async function renderDetailSections(tab, caseId, expectedToken) {
         ${decimation.faces_after !== undefined ? `<dt>faces after</dt><dd>${decimation.faces_after}</dd>` : ""}
         ${meshHole.num_holes !== undefined ? `<dt>hole count</dt><dd>${meshHole.num_holes}</dd>` : ""}
         ${meshHole.boundary_edge_count !== undefined ? `<dt>boundary edges</dt><dd>${meshHole.boundary_edge_count}</dd>` : ""}
+        ${meshDuplicateFaces.num_duplicates !== undefined ? `<dt>duplicate count</dt><dd>${meshDuplicateFaces.num_duplicates}</dd>` : ""}
+        ${meshDuplicateFaces.duplicate_boundary_edge_count !== undefined ? `<dt>duplicate boundary edges</dt><dd>${meshDuplicateFaces.duplicate_boundary_edge_count}</dd>` : ""}
         ${noise.sigma_mm !== undefined ? `<dt>noise sigma</dt><dd>${noise.sigma_mm}mm</dd>` : ""}
         ${noise.clip_mm != null ? `<dt>noise clip</dt><dd>${noise.clip_mm}mm</dd>` : ""}
         ${noise.mean_noise_magnitude_mm !== undefined ? `<dt>mean noise magnitude</dt><dd>${noise.mean_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
         ${noise.max_noise_magnitude_mm !== undefined ? `<dt>max noise magnitude</dt><dd>${noise.max_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
       </dl>
-      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(meshHole).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(meshHole).length && !Object.keys(meshDuplicateFaces).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
     </div>`;
 
   const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
@@ -1600,6 +1661,12 @@ function buildRunConfigFromForm(form) {
         min_count: parseInt(data.get("mesh_hole_min_count"), 10) || 0,
         max_count: parseInt(data.get("mesh_hole_max_count"), 10) || 0,
         max_length_mm: parseFloat(data.get("mesh_hole_max_length_mm")) || 0,
+      },
+      mesh_duplicate_faces: {
+        enabled: !!document.querySelector('chip-toggle[data-key="mesh_duplicate_faces_enabled"]').on,
+        min_count: parseInt(data.get("mesh_duplicate_faces_min_count"), 10) || 0,
+        max_count: parseInt(data.get("mesh_duplicate_faces_max_count"), 10) || 0,
+        max_length_mm: parseFloat(data.get("mesh_duplicate_faces_max_length_mm")) || 0,
       },
       gaussian_surface_noise: {
         enabled: !!document.querySelector('chip-toggle[data-key="gaussian_noise_enabled"]').on,
@@ -1736,6 +1803,8 @@ for (const [name, prop] of [
   ["reduction-min", "decimationMin"], ["reduction-max", "decimationMax"],
   ["hole-count-min", "holeCountMin"], ["hole-count-max", "holeCountMax"],
   ["hole-length-min", "holeLengthMin"], ["hole-length-max", "holeLengthMax"],
+  ["duplicate-count-min", "duplicateCountMin"], ["duplicate-count-max", "duplicateCountMax"],
+  ["duplicate-length-min", "duplicateLengthMin"], ["duplicate-length-max", "duplicateLengthMax"],
   ["noise-min", "noiseSigmaMin"], ["noise-max", "noiseSigmaMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {
