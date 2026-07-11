@@ -74,7 +74,14 @@ class SweepConfig(BaseModel):
     output_root: Path = Path("runs")
     base_seed: int = 12345
     shape: ShapeConfig = Field(default_factory=ShapeConfig)
-    paradigm: ParadigmConfig = Field(default_factory=ParadigmConfig)
+    # Deliberately NOT ParadigmConfig()'s own default (sdf_backend="pysdf") --
+    # sweeps are where trustworthy, backend-noise-free per-severity numbers
+    # matter most, and the run is already a deliberate, larger batch job, so
+    # the extra cost of the deterministic "handrolled" backend is worth it
+    # here specifically (unlike a plain RunConfig run, which stays on the
+    # fast default). Override explicitly in a SweepConfig YAML if a
+    # particular sweep needs the fast backend instead.
+    paradigm: ParadigmConfig = Field(default_factory=lambda: ParadigmConfig(sdf_backend="handrolled"))
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     families: dict[str, SeveritySweep] = Field(default_factory=dict)
     profiles: list[RealisticProfile] = Field(default_factory=list)

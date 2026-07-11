@@ -137,18 +137,26 @@ class ShapeConfig(BaseModel):
 class ParadigmConfig(BaseModel):
     mode: str = "stub"
     save_intermediates: bool = True
-    # Deliberately defaults OFF pysdf's own default: paradigm/docs/sdf-sign-
-    # and-determinism-findings.md confirms pysdf's default sign mode is
-    # non-deterministic across identical runs. Validation numbers (field
-    # self-consistency, determinism checks) need a trustworthy backend by
-    # default -- see parable/CLAUDE.md's "Validation metrics -- design".
-    sdf_backend: Literal["pysdf", "handrolled"] = "handrolled"
+    # Matches paradigm's own default. "handrolled" IS more trustworthy
+    # (paradigm/docs/sdf-sign-and-determinism-findings.md confirms pysdf's
+    # default sign mode is non-deterministic across identical runs), but it's
+    # also far slower without the numba extra installed (~8 min/invocation on
+    # a production-scale mesh, pure-numpy, vs pysdf's native speed) -- an
+    # earlier version of this default set "handrolled" globally, which made
+    # every plain `parable run` (not just sweeps) catastrophically slow. The
+    # determinism/speed tradeoff now lives at the SweepConfig level instead
+    # (sweep_config.py::SweepConfig.paradigm defaults to "handrolled" -- see
+    # parable/CLAUDE.md's "Validation metrics -- implemented"), since that's
+    # where trustworthy numbers matter most and the extra cost is smaller
+    # relative to an already-deliberate batch job. Override explicitly here
+    # if a specific RunConfig run needs the safer backend.
+    sdf_backend: Literal["pysdf", "handrolled"] = "pysdf"
 
 
 class EvaluationConfig(BaseModel):
     # PLACEHOLDER -- not a sourced clinical/liner-fit tolerance yet. Label any
     # number derived from this as assumed until a real value is sourced; see
-    # parable/CLAUDE.md's "Validation metrics -- design", Open decisions.
+    # parable/CLAUDE.md's "Validation metrics -- implemented", Open decisions.
     dr_tolerance_mm: float = 1.0
     # None disables the repeat-run determinism check entirely. When set to N,
     # every Nth case (by index within the run) gets one extra paradigm

@@ -475,7 +475,15 @@
         <label class="cs-input-group">
           <select class="cs-select" name="paradigm_mode">
             <option value="stub" selected>stub — fake result, tests the harness only</option>
-            <option value="api">api — the real algorithm, needs pysdf, much slower</option>
+            <option value="api">api — the real algorithm, much slower than stub</option>
+          </select>
+        </label>
+
+        <div class="rail-heading">SDF backend</div>
+        <label class="cs-input-group">
+          <select class="cs-select" name="sdf_backend">
+            <option value="pysdf" selected>pysdf — native, fast, non-deterministic sign mode</option>
+            <option value="handrolled">handrolled — numba-accelerated, fast, deterministic</option>
           </select>
         </label>
 
@@ -2193,6 +2201,7 @@ function buildRunConfigFromForm(form) {
     },
     paradigm: {
       mode: data.get("paradigm_mode") || "stub",
+      sdf_backend: data.get("sdf_backend") || "pysdf",
       save_intermediates: !!document.querySelector('chip-toggle[data-key="save_intermediates"]').on,
     },
     shape: {

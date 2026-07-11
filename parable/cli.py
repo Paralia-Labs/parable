@@ -132,30 +132,47 @@ def _run_one_case(
     if cfg.paradigm.mode == "api" and cfg.paradigm.save_intermediates and result.success:
         perturbed_heatmap_path = intermediates_dir / f"{case_id}_heatmap.json"
 
-        # The clean baseline for field-consistency comparison is `scaled` --
-        # the mesh after pose+scale but before any non-invertible defect --
-        # not the original pre-perturbation mesh. paradigm PCA-realigns every
-        # mesh to a canonical frame as its own first pipeline stage, so dR
-        # lives in that canonical frame already; `scaled` is what isolates
-        # exactly the non-invertible defects' effect on the field. See
-        # parable/CLAUDE.md's "Validation metrics -- design".
-        baseline_case_id = f"{case_id}_baseline"
-        baseline_result = run_paradigm(
-            mesh=scaled, case_id=baseline_case_id, mode="api",
-            save_intermediates=True, output_dir=intermediates_dir,
-            sdf_backend=cfg.paradigm.sdf_backend,
-        )
-        baseline_heatmap_path = intermediates_dir / f"{baseline_case_id}_heatmap.json"
+        # Skip the baseline invocation entirely when no non-invertible
+        # perturbation actually touched the mesh -- an empty report dict is
+        # exactly what a disabled perturbation returns (see perturbations/
+        # *.py's established convention), so this means `scaled` and
+        # `final_mesh` are byte-identical, and a second full pipeline
+        # invocation would just recompute an already-known, uninformative
+        # zero-diff result. parable's own default PerturbationConfig has
+        # every non-invertible family disabled, so this is the common case
+        # for a plain `parable run` -- paying for a second paradigm
+        # invocation there for no signal is what made runs catastrophically
+        # slow. A severity-0 case in a SweepConfig marginal sweep still has
+        # enabled=True (report non-empty, sigma recorded as 0.0), so this
+        # still correctly computes that dose-response curve's zero point.
+        non_invertible_applied = bool(decimation_report) or bool(mesh_hole_report) or bool(mesh_duplicate_faces_report) or bool(noise_report)
 
-        if baseline_result.success and perturbed_heatmap_path.exists() and baseline_heatmap_path.exists():
-            baseline_grid, _, _ = load_dr_grid(baseline_heatmap_path)
-            perturbed_grid, _, _ = load_dr_grid(perturbed_heatmap_path)
-            field_stats, diff_grid = compute_field_metrics(
-                baseline_grid, perturbed_grid, cfg.evaluation.dr_tolerance_mm,
+        if non_invertible_applied:
+            # The clean baseline for field-consistency comparison is `scaled`
+            # -- the mesh after pose+scale but before any non-invertible
+            # defect -- not the original pre-perturbation mesh. paradigm
+            # PCA-realigns every mesh to a canonical frame as its own first
+            # pipeline stage, so dR lives in that canonical frame already;
+            # `scaled` is what isolates exactly the non-invertible defects'
+            # effect on the field. See parable/CLAUDE.md's "Validation
+            # metrics -- implemented".
+            baseline_case_id = f"{case_id}_baseline"
+            baseline_result = run_paradigm(
+                mesh=scaled, case_id=baseline_case_id, mode="api",
+                save_intermediates=True, output_dir=intermediates_dir,
+                sdf_backend=cfg.paradigm.sdf_backend,
             )
-            write_npy(paths.dr_diff, diff_grid)
-            dr_diff_grid_path = str(paths.dr_diff)
-            dr_baseline_heatmap_json_path = str(baseline_heatmap_path)
+            baseline_heatmap_path = intermediates_dir / f"{baseline_case_id}_heatmap.json"
+
+            if baseline_result.success and perturbed_heatmap_path.exists() and baseline_heatmap_path.exists():
+                baseline_grid, _, _ = load_dr_grid(baseline_heatmap_path)
+                perturbed_grid, _, _ = load_dr_grid(perturbed_heatmap_path)
+                field_stats, diff_grid = compute_field_metrics(
+                    baseline_grid, perturbed_grid, cfg.evaluation.dr_tolerance_mm,
+                )
+                write_npy(paths.dr_diff, diff_grid)
+                dr_diff_grid_path = str(paths.dr_diff)
+                dr_baseline_heatmap_json_path = str(baseline_heatmap_path)
 
         every_n = cfg.evaluation.determinism_check_every_n_cases
         if every_n is not None and case_index % every_n == 0 and perturbed_heatmap_path.exists():
