@@ -171,6 +171,31 @@
   }
   .empty-note { color: var(--color-ink-faint); font-size: 12px; }
 
+  /* ---- Severity panel + operating-envelope cluster view ---- */
+  .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .severity-chart-card { padding: 0; }
+  .severity-chart-title { font-size: 11px; color: var(--color-muted); padding: 10px 12px 0; }
+  .severity-chart-svg { width: 100%; height: 140px; display: block; }
+  .envelope-threshold-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; }
+  .envelope-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
+  .envelope-profile-block { margin-bottom: 22px; }
+  .envelope-profile-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .envelope-profile-heading .rail-heading { margin: 0; }
+  .envelope-scatter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .envelope-scatter-svg { width: 100%; height: 240px; display: block; cursor: pointer; }
+  .envelope-legend { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
+  .envelope-legend .swatch { width: 60px; height: 8px; border-radius: 4px; }
+
+  /* ---- Field-comparison card ---- */
+  .heatmap-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .heatmap-panel { text-align: center; }
+  .heatmap-panel img { width: 100%; border-radius: var(--radius-sm); background: var(--color-panel-2); }
+  .heatmap-panel-label { font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
+  .heatmap-colorbar { height: 10px; border-radius: 5px; margin: 10px 0 2px; }
+  .heatmap-colorbar-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--color-ink-faint); }
+  .spatial-breakdown-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .spatial-breakdown-grid .stat-value { font-size: 15px; }
+
   /* ---- Grid ---- */
   .grid-summary { font-size: 12px; color: var(--color-ink-faint); }
   .cs-variant-card__thumb .placeholder {
@@ -494,6 +519,22 @@
           <ul class="worst-list" id="worst-axis"></ul>
         </div>
       </div>
+      <div id="severity-panel" hidden>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Severity sweep — error vs. severity</h3>
+        <div class="severity-grid" id="severity-charts"></div>
+      </div>
+      <div id="envelope-panel" hidden>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Operating envelope — combined-defect profiles</h3>
+        <div class="rail-note" style="margin-bottom:8px;">
+          Each point is one case run under a combined "realistic profile" of defects. Color = accuracy relative to synthetic ground truth (<code>dr_accuracy_pct</code>); the ring marks cases at or above the accuracy threshold below.
+        </div>
+        <div class="envelope-threshold-row">
+          <label for="envelope-threshold-slider">Accuracy threshold</label>
+          <input type="range" id="envelope-threshold-slider" min="0" max="100" step="1" value="90">
+          <span id="envelope-threshold-value">90%</span>
+        </div>
+        <div id="envelope-profiles"></div>
+      </div>
     </div>
 
     <!-- ============ Case grid ============ -->
@@ -670,6 +711,14 @@ function normalizeRow(headers, cells) {
     axis_error_degrees: num(obj.axis_error_degrees),
     failure_stage: obj.failure_stage === "" ? null : obj.failure_stage,
     runtime_seconds: num(obj.runtime_seconds),
+    cap_detected: obj.cap_detected === "" || obj.cap_detected === undefined ? null : obj.cap_detected === "True",
+    sdf_backend: obj.sdf_backend || null,
+    dr_rms_mm: num(obj.dr_rms_mm),
+    dr_max_abs_mm: num(obj.dr_max_abs_mm),
+    dr_p95_abs_mm: num(obj.dr_p95_abs_mm),
+    dr_accuracy_pct: num(obj.dr_accuracy_pct),
+    repeat_max_abs_diff_mm: num(obj.repeat_max_abs_diff_mm),
+    repeat_bitwise_identical: obj.repeat_bitwise_identical === "" || obj.repeat_bitwise_identical === undefined ? null : obj.repeat_bitwise_identical === "True",
   };
 }
 
@@ -748,6 +797,59 @@ function renderThumbnailDataURL(geometry, isLight, size = 256) {
   scene.add(key);
 
   const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
+  const mesh = new THREE.Mesh(geometry, material);
+  scene.add(mesh);
+
+  renderer.render(scene, camera);
+  const dataUrl = canvas.toDataURL("image/png");
+
+  material.dispose();
+  renderer.dispose();
+  return dataUrl;
+}
+
+// Builds a vertex-colored BufferGeometry from a paradigm save_intermediates
+// heatmap.json (vertices/indices already triangulated server-side, "dr" flat
+// array aligned to vertices) and a diverging color scale symmetric around 0,
+// shared across both panels of the field-comparison card so 0 lands at the
+// same visual midpoint in both -- see divergingDrColor above.
+function heatmapGeometry(heatmapJson, absMax) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(heatmapJson.vertices, 3));
+  geo.setIndex(heatmapJson.indices);
+  const dr = heatmapJson.dr;
+  const colors = new Float32Array(dr.length * 3);
+  for (let i = 0; i < dr.length; i++) {
+    const [r, g, b] = divergingDrColor(dr[i], absMax);
+    colors[3 * i] = r / 255; colors[3 * i + 1] = g / 255; colors[3 * i + 2] = b / 255;
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Static baked thumbnail, same short-lived-renderer pattern as
+// renderThumbnailDataURL, but MeshBasicMaterial + vertexColors so the
+// heatmap color reads correctly regardless of orbit angle -- deliberately
+// unlit, unlike the flat-gray MeshStandardMaterial used for plain mesh
+// renders elsewhere in this file.
+function renderHeatmapThumbnailDataURL(geometry, isLight, size = 260) {
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(size, size, false);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(isLight ? 0xf5f7fa : 0x0b0e15);
+
+  const { center, radius } = computeFit(geometry);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, radius * 30);
+  camera.up.set(0, 0, 1);
+  const dist = radius / Math.tan(Math.PI / 8) * 1.4;
+  camera.position.set(center.x + dist * 0.55, center.y + dist * 0.85, center.z + dist * 0.5);
+  camera.lookAt(center);
+
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geometry, material);
   scene.add(mesh);
 
@@ -839,6 +941,9 @@ class RunTab {
 
     this.allRows = [];
     this.runMeta = { paradigm_mode: null };
+    this.aggregate = null; // aggregate.json -- null (not a sweep) or {is_sweep:true, families, profiles, thresholds}
+    this.envelopeThreshold = null; // set from aggregate.thresholds.dr_accuracy_pct on first load
+    this.envelopeParallelCoords = new Set(); // profile names currently toggled to parallel-coords view
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
       scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
@@ -884,11 +989,16 @@ function activeTab() {
 
 async function loadRunData(tab) {
   try {
-    const [manifestText, metaJson] = await Promise.all([
+    const [manifestText, metaJson, aggregateJson] = await Promise.all([
       backend.fetchText(backend.dataUrl(tab.runId, "manifest.csv")),
       backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "run_meta.json"), { paradigm_mode: null }),
+      backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "aggregate.json"), null),
     ]);
     tab.runMeta = metaJson;
+    tab.aggregate = (aggregateJson && aggregateJson.is_sweep) ? aggregateJson : null;
+    if (tab.aggregate && tab.envelopeThreshold === null) {
+      tab.envelopeThreshold = tab.aggregate.thresholds.dr_accuracy_pct;
+    }
     const { headers, rows } = parseCsv(manifestText);
     tab.allRows = rows.map(cells => normalizeRow(headers, cells));
 
@@ -1271,6 +1381,331 @@ function renderOverview(tab) {
   renderFailureHistogram(real);
   renderWorstList(tab, "worst-origin", real, "origin_error_mm", "mm");
   renderWorstList(tab, "worst-axis", real, "axis_error_degrees", "°");
+
+  const severityPanel = document.getElementById("severity-panel");
+  const envelopePanel = document.getElementById("envelope-panel");
+  const isSweep = !!(tab.aggregate && tab.aggregate.is_sweep);
+  severityPanel.hidden = !isSweep;
+  envelopePanel.hidden = !isSweep;
+  if (isSweep) {
+    renderSeverityPanel(tab);
+    renderEnvelopePanel(tab);
+  }
+}
+
+/* ==========================================================================
+   Color scales — sequential (dr_accuracy_pct, one-sided 0-100%) and
+   diverging (dr, a signed liner-fit deviation) — deliberately different
+   scales for deliberately different quantities, see parable/CLAUDE.md's
+   "Validation metrics -- design".
+   ========================================================================== */
+
+// Low accuracy -> red, mid -> pale, high (>=~ typical threshold) -> green.
+function sequentialAccuracyColor(pct) {
+  const t = Math.max(0, Math.min(1, pct / 100));
+  const stops = [
+    [0.00, [176, 58, 46]],   // #b03a2e
+    [0.50, [224, 161, 62]],  // #e0a13e
+    [0.75, [232, 226, 200]], // #e8e2c8
+    [1.00, [46, 125, 79]],   // #2e7d4f
+  ];
+  for (let i = 1; i < stops.length; i++) {
+    const [t0, c0] = stops[i - 1], [t1, c1] = stops[i];
+    if (t <= t1) {
+      const f = (t1 === t0) ? 0 : (t - t0) / (t1 - t0);
+      return c0.map((c, i2) => Math.round(c + (c1[i2] - c) * f));
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+function rgbCss([r, g, b]) { return `rgb(${r},${g},${b})`; }
+
+// dR is a signed deviation -- blue (negative) through neutral (0) to red
+// (positive), symmetric around 0 so the same physical magnitude reads the
+// same regardless of sign.
+function divergingDrColor(v, absMax) {
+  const t = absMax > 0 ? Math.max(-1, Math.min(1, v / absMax)) : 0;
+  const NEUTRAL = [232, 230, 224], BLUE = [58, 110, 176], RED = [190, 74, 58];
+  const target = t < 0 ? BLUE : RED;
+  const f = Math.abs(t);
+  return NEUTRAL.map((c, i) => Math.round(c + (target[i] - c) * f));
+}
+
+/* ==========================================================================
+   Severity-curve panel (Run Overview, sweep runs only) — reads aggregate.json
+   directly, no client-side stats recomputation.
+   ========================================================================== */
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  return el;
+}
+
+function renderSeverityPanel(tab) {
+  const el = document.getElementById("severity-charts");
+  el.innerHTML = "";
+  const families = tab.aggregate.families || {};
+  const tooltip = document.getElementById("chart-tooltip");
+  const entries = Object.entries(families).filter(([, f]) => f.levels && f.levels.length);
+  if (!entries.length) {
+    el.innerHTML = `<div class="empty-note">No family sweep data in this run.</div>`;
+    return;
+  }
+  for (const [family, data] of entries) {
+    const card = document.createElement("div");
+    card.className = "cs-card severity-chart-card";
+    const title = document.createElement("div");
+    title.className = "severity-chart-title";
+    title.textContent = `${family} (${data.metric}, ${data.unit})`;
+    card.appendChild(title);
+
+    const W = 320, H = 140, PAD = 28;
+    const svg = svgEl("svg", { class: "severity-chart-svg", viewBox: `0 0 ${W} ${H}` });
+    const levels = data.levels;
+    const xs = levels.map(l => l.severity_value);
+    const xMin = Math.min(...xs), xMax = Math.max(...xs);
+    const withMean = levels.filter(l => l.metric_mean !== null);
+    const yValues = withMean.flatMap(l => [l.metric_mean - (l.metric_se || 0), l.metric_mean + (l.metric_se || 0)]);
+    yValues.push(data.threshold_crossing_severity !== undefined ? (tab.aggregate.thresholds[data.metric] || 0) : 0);
+    const yMax = Math.max(1e-6, ...yValues, tab.aggregate.thresholds[data.metric] || 0);
+    const x = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
+    const y = v => H - PAD - Math.max(0, Math.min(1, v / yMax)) * (H - 2 * PAD);
+
+    // threshold line
+    const threshold = tab.aggregate.thresholds[data.metric];
+    if (threshold !== undefined) {
+      svg.appendChild(svgEl("line", {
+        x1: PAD, x2: W - PAD, y1: y(threshold), y2: y(threshold),
+        stroke: "var(--color-warn)", "stroke-width": 1, "stroke-dasharray": "4,3",
+      }));
+    }
+
+    // SE band
+    if (withMean.length > 1) {
+      const top = withMean.map(l => `${x(l.severity_value)},${y(l.metric_mean + (l.metric_se || 0))}`);
+      const bot = withMean.slice().reverse().map(l => `${x(l.severity_value)},${y(l.metric_mean - (l.metric_se || 0))}`);
+      svg.appendChild(svgEl("polygon", {
+        points: [...top, ...bot].join(" "), fill: "var(--color-accent)", opacity: 0.15,
+      }));
+    }
+
+    // mean line
+    if (withMean.length > 1) {
+      svg.appendChild(svgEl("polyline", {
+        points: withMean.map(l => `${x(l.severity_value)},${y(l.metric_mean)}`).join(" "),
+        fill: "none", stroke: "var(--color-accent)", "stroke-width": 2,
+      }));
+    }
+
+    // points (+ crossing marker), with hover tooltip
+    for (const level of withMean) {
+      const isCrossing = level.severity_value === data.threshold_crossing_severity;
+      const dot = svgEl("circle", {
+        cx: x(level.severity_value), cy: y(level.metric_mean), r: isCrossing ? 5 : 3.5,
+        fill: isCrossing ? "var(--color-warn)" : "var(--color-accent)",
+      });
+      dot.addEventListener("mousemove", e => {
+        tooltip.style.display = "block";
+        tooltip.style.left = `${e.clientX + 12}px`;
+        tooltip.style.top = `${e.clientY + 12}px`;
+        tooltip.textContent = `severity ${fmt(level.severity_value, 2)}: mean ${fmt(level.metric_mean, 2)}${level.metric_se ? ` ± ${fmt(level.metric_se, 2)}` : ""} (n=${level.pass_rate_n})`;
+      });
+      dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+      svg.appendChild(dot);
+    }
+
+    card.appendChild(svg);
+    el.appendChild(card);
+  }
+}
+
+/* ==========================================================================
+   Operating-envelope cluster view (Run Overview, sweep runs only) — one
+   group per "realistic profile", pairwise-scatter small multiples by
+   default (parallel-coordinates as an opt-in toggle for 3+ varying
+   families, where pairwise panels alone can hide combination-specific
+   failures).
+   ========================================================================== */
+
+function renderEnvelopePanel(tab) {
+  const container = document.getElementById("envelope-profiles");
+  container.innerHTML = "";
+  const profiles = tab.aggregate.profiles || {};
+  const names = Object.keys(profiles);
+  if (!names.length) {
+    container.innerHTML = `<div class="empty-note">No combined-profile data in this run.</div>`;
+    return;
+  }
+
+  const slider = document.getElementById("envelope-threshold-slider");
+  const valueLabel = document.getElementById("envelope-threshold-value");
+  slider.value = tab.envelopeThreshold;
+  valueLabel.textContent = `${tab.envelopeThreshold}%`;
+
+  for (const name of names) {
+    const cases = (profiles[name].cases || []).filter(c => c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined);
+    const block = document.createElement("div");
+    block.className = "envelope-profile-block";
+    const families = cases.length ? Object.keys(cases[0].severities) : [];
+
+    const heading = document.createElement("div");
+    heading.className = "envelope-profile-heading";
+    heading.innerHTML = `<div class="rail-heading">${name}</div>`;
+    if (families.length >= 3) {
+      const toggle = document.createElement("chip-toggle");
+      toggle.dataset.key = "parallel-coords";
+      toggle.textContent = "parallel coordinates";
+      if (tab.envelopeParallelCoords.has(name)) toggle.setAttribute("data-on", "");
+      toggle.addEventListener("chip-toggle", e => {
+        if (e.detail.on) tab.envelopeParallelCoords.add(name); else tab.envelopeParallelCoords.delete(name);
+        renderEnvelopePanel(tab);
+      });
+      heading.appendChild(toggle);
+    }
+    block.appendChild(heading);
+
+    if (!cases.length) {
+      block.innerHTML += `<div class="empty-note">No scored cases yet for this profile.</div>`;
+      container.appendChild(block);
+      continue;
+    }
+
+    if (families.length >= 3 && tab.envelopeParallelCoords.has(name)) {
+      block.appendChild(renderParallelCoordinates(tab, cases, families));
+    } else {
+      block.appendChild(renderPairwiseScatters(tab, cases, families));
+    }
+
+    const legend = document.createElement("div");
+    legend.className = "envelope-legend";
+    legend.innerHTML = `
+      <span>accuracy:</span>
+      <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(sequentialAccuracyColor(0))}, ${rgbCss(sequentialAccuracyColor(50))}, ${rgbCss(sequentialAccuracyColor(100))});"></span>
+      <span>low → high</span>
+      <span style="margin-left:10px;">ring = at/above threshold</span>
+    `;
+    block.appendChild(legend);
+    container.appendChild(block);
+  }
+
+  slider.oninput = () => {
+    tab.envelopeThreshold = parseFloat(slider.value);
+    valueLabel.textContent = `${tab.envelopeThreshold}%`;
+    // Cheap restyle only -- rings on scatter dots, dash pattern on parallel-
+    // coordinate lines -- not a full chart rebuild.
+    for (const el of container.querySelectorAll("[data-accuracy]")) {
+      const acc = parseFloat(el.dataset.accuracy);
+      const above = acc >= tab.envelopeThreshold;
+      if (el.tagName === "circle") {
+        el.setAttribute("stroke", above ? "var(--color-text)" : "none");
+        el.setAttribute("stroke-width", above ? 2 : 0);
+      } else {
+        el.setAttribute("stroke-dasharray", above ? "none" : "3,2");
+      }
+    }
+  };
+}
+
+function pairKey(a, b) { return `${a}::${b}`; }
+
+function renderPairwiseScatters(tab, cases, families) {
+  const wrap = document.createElement("div");
+  wrap.className = "envelope-scatter-grid";
+  const pairs = [];
+  if (families.length === 1) pairs.push([families[0], families[0]]);
+  for (let i = 0; i < families.length; i++) {
+    for (let j = i + 1; j < families.length; j++) pairs.push([families[i], families[j]]);
+  }
+  const tooltip = document.getElementById("chart-tooltip");
+
+  for (const [fx, fy] of pairs) {
+    const card = document.createElement("div");
+    card.className = "cs-card";
+    const title = document.createElement("div");
+    title.className = "severity-chart-title";
+    title.textContent = fy === fx ? fx : `${fx} × ${fy}`;
+    card.appendChild(title);
+
+    const W = 280, H = 240, PAD = 32;
+    const svg = svgEl("svg", { class: "envelope-scatter-svg", viewBox: `0 0 ${W} ${H}` });
+    const xs = cases.map(c => c.severities[fx]);
+    const ys = fy === fx ? cases.map(() => 0) : cases.map(c => c.severities[fy]);
+    const xMin = Math.min(...xs), xMax = Math.max(...xs);
+    const yMin = Math.min(...ys), yMax = Math.max(...ys);
+    const sx = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
+    const sy = v => H - PAD - (yMax > yMin ? (v - yMin) / (yMax - yMin) : 0.5) * (H - 2 * PAD);
+
+    cases.forEach((c, i) => {
+      const dot = svgEl("circle", {
+        cx: sx(xs[i]), cy: sy(ys[i]), r: 6,
+        fill: rgbCss(sequentialAccuracyColor(c.dr_accuracy_pct)),
+        stroke: c.dr_accuracy_pct >= tab.envelopeThreshold ? "var(--color-text)" : "none",
+        "stroke-width": c.dr_accuracy_pct >= tab.envelopeThreshold ? 2 : 0,
+      });
+      dot.dataset.accuracy = c.dr_accuracy_pct;
+      dot.addEventListener("mousemove", e => {
+        tooltip.style.display = "block";
+        tooltip.style.left = `${e.clientX + 12}px`;
+        tooltip.style.top = `${e.clientY + 12}px`;
+        tooltip.textContent = `${c.case_id}: ${fmt(c.dr_accuracy_pct, 1)}% accurate`;
+      });
+      dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+      dot.addEventListener("click", () => navigateTo(tab.runId, "detail", c.case_id));
+      svg.appendChild(dot);
+    });
+
+    card.appendChild(svg);
+    wrap.appendChild(card);
+  }
+  return wrap;
+}
+
+function renderParallelCoordinates(tab, cases, families) {
+  const card = document.createElement("div");
+  card.className = "cs-card";
+  const W = 560, H = 260, PAD = 40;
+  const svg = svgEl("svg", { class: "envelope-scatter-svg", viewBox: `0 0 ${W} ${H}`, style: "height:280px;" });
+  const axisX = i => PAD + (families.length > 1 ? i / (families.length - 1) : 0.5) * (W - 2 * PAD);
+  const ranges = families.map(f => {
+    const vals = cases.map(c => c.severities[f]);
+    return { min: Math.min(...vals), max: Math.max(...vals) };
+  });
+  const normY = (fi, v) => {
+    const { min, max } = ranges[fi];
+    const t = max > min ? (v - min) / (max - min) : 0.5;
+    return H - PAD - t * (H - 2 * PAD);
+  };
+
+  families.forEach((f, i) => {
+    svg.appendChild(svgEl("line", { x1: axisX(i), x2: axisX(i), y1: PAD, y2: H - PAD, stroke: "var(--color-rule)" }));
+    const label = svgEl("text", { x: axisX(i), y: H - PAD + 16, "text-anchor": "middle", "font-size": 10, fill: "var(--color-ink-faint)" });
+    label.textContent = f;
+    svg.appendChild(label);
+  });
+
+  const tooltip = document.getElementById("chart-tooltip");
+  for (const c of cases) {
+    const points = families.map((f, i) => `${axisX(i)},${normY(i, c.severities[f])}`).join(" ");
+    const color = rgbCss(sequentialAccuracyColor(c.dr_accuracy_pct));
+    const line = svgEl("polyline", {
+      points, fill: "none", stroke: color, "stroke-width": 1.5, opacity: 0.85,
+      "stroke-dasharray": c.dr_accuracy_pct >= tab.envelopeThreshold ? "none" : "3,2",
+    });
+    line.dataset.accuracy = c.dr_accuracy_pct;
+    line.addEventListener("mousemove", e => {
+      tooltip.style.display = "block";
+      tooltip.style.left = `${e.clientX + 12}px`;
+      tooltip.style.top = `${e.clientY + 12}px`;
+      tooltip.textContent = `${c.case_id}: ${fmt(c.dr_accuracy_pct, 1)}% accurate`;
+    });
+    line.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    line.addEventListener("click", () => navigateTo(tab.runId, "detail", c.case_id));
+    svg.appendChild(line);
+  }
+  card.appendChild(svg);
+  return card;
 }
 
 function renderFailureHistogram(real) {
@@ -1398,6 +1833,8 @@ function renderGrid(tab) {
           ${row.mesh_hole_count !== null ? `<span>holes: ${row.mesh_hole_count}</span>` : ""}
           ${row.mesh_duplicate_faces_count !== null ? `<span>duplicates: ${row.mesh_duplicate_faces_count}</span>` : ""}
           ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
+          ${row.dr_accuracy_pct !== null ? `<span>field accuracy: ${fmt(row.dr_accuracy_pct, 1)}%</span>` : ""}
+          ${row.cap_detected === false ? `<span>cap: fallback</span>` : ""}
           ${row.failure_stage ? `<span>stage: ${row.failure_stage}</span>` : ""}
         </div>
       </div>
@@ -1469,7 +1906,14 @@ async function renderDetail(tab) {
   const status = row ? classifyStatus(row, tab.thresholds, tab.runMeta) : "stub";
   const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
   const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
-  document.getElementById("detail-status-badge").innerHTML = `<span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>`;
+  // cap_detected===false is a distinct outcome tier from pass/near/fail/stub:
+  // the algorithm returned success=true but on paradigm's degraded fallback
+  // (cylindrical) model, not a real hemisphere fit -- see parable/CLAUDE.md's
+  // "Validation metrics -- design".
+  const capBadge = (row && row.cap_detected === false)
+    ? `<span class="cs-badge cs-badge--warn" title="Cap detection fell back to the cylindrical model">CAP FALLBACK</span>` : "";
+  document.getElementById("detail-status-badge").innerHTML =
+    `<span class="cs-badge ${statusBadgeClass}">${statusLabel}</span>${capBadge}`;
 
   if (detailMeshGroup) { detailScene.remove(detailMeshGroup); detailMeshGroup = null; }
   if (detailMarkerGroup) { detailScene.remove(detailMarkerGroup); detailMarkerGroup = null; }
@@ -1613,17 +2057,89 @@ async function renderDetailSections(tab, caseId, expectedToken) {
       ${paradigmResult.raw_metrics && Object.keys(paradigmResult.raw_metrics).length ? `<div style="margin-top:8px;"><div class="rail-heading">Raw metrics</div><pre class="raw">${JSON.stringify(paradigmResult.raw_metrics, null, 2)}</pre></div>` : ""}
     </div>`;
 
+  const spatial = metrics.dr_spatial_breakdown || null;
   const metricsSection = `
     <div class="cs-card">
       <h3>Metrics (evaluation)</h3>
       <dl class="kv">
         <dt>origin error</dt><dd>${fmt(metrics.origin_error_mm)}mm</dd>
         <dt>axis error</dt><dd>${fmt(metrics.axis_error_degrees)}°</dd>
+        <dt>cap detected</dt><dd>${metrics.cap_detected === null || metrics.cap_detected === undefined ? "—" : (metrics.cap_detected ? "yes" : "no (cylindrical fallback)")}</dd>
+        ${metrics.dr_accuracy_pct !== null && metrics.dr_accuracy_pct !== undefined ? `<dt>field accuracy (dr_accuracy_pct)</dt><dd>${fmt(metrics.dr_accuracy_pct, 1)}%</dd>` : ""}
+        ${metrics.dr_rms_mm !== null && metrics.dr_rms_mm !== undefined ? `<dt>ΔR RMS</dt><dd>${fmt(metrics.dr_rms_mm, 3)}mm</dd>` : ""}
+        ${metrics.dr_max_abs_mm !== null && metrics.dr_max_abs_mm !== undefined ? `<dt>ΔR max abs</dt><dd>${fmt(metrics.dr_max_abs_mm, 3)}mm</dd>` : ""}
+        ${metrics.dr_p95_abs_mm !== null && metrics.dr_p95_abs_mm !== undefined ? `<dt>ΔR p95 abs</dt><dd>${fmt(metrics.dr_p95_abs_mm, 3)}mm</dd>` : ""}
+        ${metrics.sdf_backend ? `<dt>sdf backend</dt><dd>${metrics.sdf_backend}</dd>` : ""}
         <dt>failure reason (evaluation)</dt><dd>${metrics.failure_reason ?? "—"}</dd>
       </dl>
+      ${spatial ? `
+        <div style="margin-top:10px;">
+          <div class="rail-heading">Spatial breakdown (mean |ΔR|)</div>
+          <div class="spatial-breakdown-grid">
+            <div><div class="stat-value">${fmt(spatial.distal, 3)}</div><div class="stat-label">distal</div></div>
+            <div><div class="stat-value">${fmt(spatial.shaft, 3)}</div><div class="stat-label">shaft</div></div>
+            <div><div class="stat-value">${fmt(spatial.proximal, 3)}</div><div class="stat-label">proximal</div></div>
+          </div>
+        </div>` : ""}
     </div>`;
 
-  el.innerHTML = gtSection + defectSection + paradigmSection + metricsSection;
+  const hasDeterminismCheck = metrics.repeat_bitwise_identical !== null && metrics.repeat_bitwise_identical !== undefined;
+  const determinismSection = hasDeterminismCheck ? `
+    <div class="cs-card">
+      <h3>Determinism check</h3>
+      <dl class="kv">
+        <dt>repeat run</dt><dd><span class="cs-badge ${metrics.repeat_bitwise_identical ? "cs-badge--ok" : "cs-badge--warn"}">${metrics.repeat_bitwise_identical ? "BITWISE IDENTICAL" : "DIFFERS"}</span></dd>
+        <dt>max abs diff</dt><dd>${fmt(metrics.repeat_max_abs_diff_mm, 6)}mm</dd>
+        <dt>sdf backend</dt><dd>${metrics.sdf_backend || "—"}</dd>
+      </dl>
+    </div>` : "";
+
+  const hasFieldData = metrics.dr_accuracy_pct !== null && metrics.dr_accuracy_pct !== undefined;
+  const fieldComparisonPlaceholder = hasFieldData
+    ? `<div class="cs-card" id="field-comparison-card"><h3>Field comparison</h3><span class="empty-note">Loading heatmaps…</span></div>`
+    : "";
+
+  el.innerHTML = gtSection + defectSection + paradigmSection + metricsSection + determinismSection + fieldComparisonPlaceholder;
+
+  if (hasFieldData) {
+    renderFieldComparisonCard(tab, caseId, expectedToken);
+  }
+}
+
+async function renderFieldComparisonCard(tab, caseId, expectedToken) {
+  const card = document.getElementById("field-comparison-card");
+  if (!card) return;
+  try {
+    const [perturbedHm, baselineHm] = await Promise.all([
+      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_intermediates/${caseId}_heatmap.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_intermediates/${caseId}_baseline_heatmap.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+    ]);
+    if (expectedToken !== undefined && expectedToken !== detailRenderToken) return; // a newer case is now showing
+
+    // Shared, symmetric-around-0 scale from BOTH heatmaps' own dr_min/dr_max
+    // -- what makes "baseline reads mostly neutral, perturbed pops with
+    // color" an honest comparison rather than an artifact of two
+    // independently-scaled color maps.
+    const absMax = Math.max(Math.abs(perturbedHm.dr_min), Math.abs(perturbedHm.dr_max), Math.abs(baselineHm.dr_min), Math.abs(baselineHm.dr_max), 1e-6);
+    const isLight = isLightTheme();
+    const recoveredUrl = renderHeatmapThumbnailDataURL(heatmapGeometry(perturbedHm, absMax), isLight);
+    const baselineUrl = renderHeatmapThumbnailDataURL(heatmapGeometry(baselineHm, absMax), isLight);
+    if (expectedToken !== undefined && expectedToken !== detailRenderToken) return;
+
+    const gradientStops = [-1, -0.5, 0, 0.5, 1].map(t => rgbCss(divergingDrColor(t * absMax, absMax))).join(", ");
+    card.innerHTML = `
+      <h3>Field comparison</h3>
+      <div class="heatmap-panels">
+        <div class="heatmap-panel"><img src="${recoveredUrl}" alt="recovered field"><div class="heatmap-panel-label">recovered (perturbed input)</div></div>
+        <div class="heatmap-panel"><img src="${baselineUrl}" alt="clean-baseline field"><div class="heatmap-panel-label">clean baseline (post pose+scale)</div></div>
+      </div>
+      <div class="heatmap-colorbar" style="background:linear-gradient(90deg, ${gradientStops});"></div>
+      <div class="heatmap-colorbar-labels"><span>${fmt(-absMax, 2)}mm</span><span>0</span><span>+${fmt(absMax, 2)}mm</span></div>
+      <div class="rail-note" style="margin-top:8px;">Agreement between these two panels, under visible damage in the case's main viewport above, is the field self-consistency check.</div>
+    `;
+  } catch (e) {
+    card.innerHTML = `<h3>Field comparison</h3><span class="empty-note">Heatmap artifacts unavailable for this case.</span>`;
+  }
 }
 
 /* ==========================================================================

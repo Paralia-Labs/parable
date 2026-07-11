@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import csv
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+# Maps each sweepable family (parable/sweep_config.py::FAMILY_FIELD_MAP) to
+# the ONE metric its severity curve should plot. In a marginal sweep every
+# other family is held at zero/disabled, so rotation's origin_error_mm and
+# translation's axis_error_degrees are structurally near-zero regardless of
+# severity -- plotting both per family would just show one degenerate curve
+# and one real one. Every non-invertible family plots dr_accuracy_pct, the
+# ground-truth-relative accuracy score (see field_metrics.py).
+FAMILY_METRIC: dict[str, str] = {
+    "rotation": "axis_error_degrees",
+    "translation": "origin_error_mm",
+    "mesh_decimation": "dr_accuracy_pct",
+    "mesh_hole_count": "dr_accuracy_pct",
+    "mesh_hole_length": "dr_accuracy_pct",
+    "mesh_duplicate_faces_count": "dr_accuracy_pct",
+    "mesh_duplicate_faces_length": "dr_accuracy_pct",
+    "gaussian_surface_noise": "dr_accuracy_pct",
+}
+
+METRIC_UNIT = {"axis_error_degrees": "deg", "origin_error_mm": "mm", "dr_accuracy_pct": "%"}
+# "above" = higher is worse (crossing the threshold going up is a failure);
+# "below" = lower is worse (dr_accuracy_pct crossing DOWN through the
+# threshold is the failure direction).
+METRIC_WORSE_DIRECTION = {"axis_error_degrees": "above", "origin_error_mm": "above", "dr_accuracy_pct": "below"}
+
+# ASSUMED thresholds -- not sourced clinical/liner-fit tolerances. Mirrors
+# the viewer's existing undocumented originPassMax/axisPassMax defaults; see
+# parable/CLAUDE.md's "Validation metrics -- design", Open decisions.
+DEFAULT_THRESHOLDS: dict[str, float] = {
+    "axis_error_degrees": 5.0,
+    "origin_error_mm": 5.0,
+    "dr_accuracy_pct": 90.0,
+}
+
+
+def load_case_metrics(run_dir: Path, case_id: str) -> dict | None:
+    path = run_dir / "cases" / case_id / "metrics.json"
+    if not path.exists():
+        return None
+    with path.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_sweep_manifest(run_dir: Path) -> list[dict]:
+    """Reads manifest.csv and coerces numeric-looking columns back to
+    float/bool, parsing sweep_severity_json back into a dict. Rows from a
+    non-sweep run (sweep_family/sweep_profile_name absent or empty) are
+    still returned as-is -- callers filter by family/profile as needed."""
+    path = run_dir / "manifest.csv"
+    if not path.exists():
+        return []
+    rows = []
+    with path.open("r", newline="", encoding="utf-8") as f:
+        for raw in csv.DictReader(f):
+            row: dict[str, Any] = dict(raw)
+            severities_json = row.get("sweep_severity_json") or ""
+            row["severities"] = json.loads(severities_json) if severities_json else {}
+            for key in ("success", "cap_detected", "repeat_bitwise_identical"):
+                if row.get(key) in ("True", "False"):
+                    row[key] = row[key] == "True"
+                elif row.get(key) == "":
+                    row[key] = None
+            for key in (
+                "origin_error_mm", "axis_error_degrees", "runtime_seconds",
+                "dr_rms_mm", "dr_max_abs_mm", "dr_p95_abs_mm", "dr_accuracy_pct",
+                "dr_spatial_distal_mm", "dr_spatial_shaft_mm", "dr_spatial_proximal_mm",
+                "repeat_max_abs_diff_mm",
+            ):
+                val = row.get(key)
+                row[key] = float(val) if val not in (None, "") else None
+            rows.append(row)
+    return rows
+
+
+def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float | None:
+    """95% (default) upper confidence bound on the true 'bad' rate given k
+    bad observations out of n. k=0 uses the exact closed form
+    (1 - alpha**(1/n)) -- the rule-of-three-style bound already cited in
+    parable/CLAUDE.md and CS02.2 (n=10, k=0 -> ~25.9%, "~26%"). k>0 uses the
+    Wilson score interval's upper bound (closed-form, no incomplete-beta /
+    scipy dependency) -- adequate for a diagnostic bound, not a regulatory
+    one."""
+    if n == 0:
+        return None
+    if k == 0:
+        return 1.0 - alpha ** (1.0 / n)
+    z = 1.959963984540054  # z_{0.975}, i.e. the 95% two-sided normal quantile
+    p_hat = k / n
+    denom = 1 + z * z / n
+    center = p_hat + z * z / (2 * n)
+    margin = z * math.sqrt(p_hat * (1 - p_hat) / n + z * z / (4 * n * n))
+    return min(1.0, (center + margin) / denom)
+
+
+def _mean_se(values: list[float]) -> tuple[float | None, float | None]:
+    n = len(values)
+    if n == 0:
+        return None, None
+    mean = sum(values) / n
+    if n == 1:
+        return mean, None
+    variance = sum((v - mean) ** 2 for v in values) / (n - 1)
+    return mean, math.sqrt(variance / n)
+
+
+def compute_level_stats(rows: list[dict], family: str, metric: str, threshold: float,
+                        direction: str) -> list[dict]:
+    by_level: dict[float, list[dict]] = {}
+    for row in rows:
+        if row.get("sweep_family") != family:
+            continue
+        level = row["severities"].get(family)
+        if level is None:
+            continue
+        by_level.setdefault(level, []).append(row)
+
+    levels_out = []
+    for level in sorted(by_level):
+        level_rows = by_level[level]
+        n = len(level_rows)
+        success_rows = [r for r in level_rows if r.get("success")]
+        n_success = len(success_rows)
+        values = [r[metric] for r in success_rows if r.get(metric) is not None]
+        mean, se = _mean_se(values)
+
+        if direction == "above":
+            n_bad = sum(1 for v in values if v >= threshold)
+        else:
+            n_bad = sum(1 for v in values if v < threshold)
+        pass_rate = (len(values) - n_bad) / len(values) if values else None
+        rule_of_three_upper_bound = clopper_pearson_upper(n_bad, len(values)) if values else None
+
+        cap_values = [r.get("cap_detected") for r in level_rows if r.get("cap_detected") is not None]
+        cap_rate = (sum(1 for c in cap_values if c) / len(cap_values)) if cap_values else None
+
+        levels_out.append({
+            "severity_value": level, "n": n, "n_success": n_success,
+            "metric_mean": mean, "metric_se": se, "metric_values": values,
+            "pass_rate": pass_rate, "pass_rate_n": len(values),
+            "rule_of_three_upper_bound": rule_of_three_upper_bound,
+            "cap_detected_rate": cap_rate,
+        })
+    return levels_out
+
+
+def detect_threshold_crossing(levels: list[dict], threshold: float, direction: str) -> float | None:
+    """First severity level (by ascending severity_value) whose metric_mean
+    crosses the threshold in the "worse" direction. Returns None if no level
+    crosses it (including when there's no data)."""
+    for level in levels:
+        mean = level["metric_mean"]
+        if mean is None:
+            continue
+        if direction == "above" and mean >= threshold:
+            return level["severity_value"]
+        if direction == "below" and mean < threshold:
+            return level["severity_value"]
+    return None
+
+
+def build_profile_table(rows: list[dict]) -> dict[str, dict]:
+    profiles: dict[str, list[dict]] = {}
+    for row in rows:
+        name = row.get("sweep_profile_name")
+        if not name:
+            continue
+        profiles.setdefault(name, []).append({
+            "case_id": row["case_id"],
+            "severities": row["severities"],
+            "dr_accuracy_pct": row.get("dr_accuracy_pct"),
+            "dr_rms_mm": row.get("dr_rms_mm"),
+            "success": row.get("success"),
+            "cap_detected": row.get("cap_detected"),
+            "failure_stage": row.get("failure_stage") or None,
+        })
+    return {name: {"cases": cases} for name, cases in profiles.items()}
+
+
+def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -> dict:
+    thresholds = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
+    run_meta_path = run_dir / "run_meta.json"
+    run_meta = json.loads(run_meta_path.read_text(encoding="utf-8")) if run_meta_path.exists() else {}
+
+    if not run_meta.get("is_sweep"):
+        return {"run_id": run_meta.get("run_id", run_dir.name), "is_sweep": False}
+
+    rows = load_sweep_manifest(run_dir)
+    families_out = {}
+    for family in run_meta.get("sweep_families", []):
+        metric = FAMILY_METRIC.get(family)
+        if metric is None:
+            continue
+        direction = METRIC_WORSE_DIRECTION[metric]
+        threshold = thresholds[metric]
+        levels = compute_level_stats(rows, family, metric, threshold, direction)
+        families_out[family] = {
+            "metric": metric, "unit": METRIC_UNIT[metric], "worse_direction": direction,
+            "levels": levels,
+            "threshold_crossing_severity": detect_threshold_crossing(levels, threshold, direction),
+            "threshold_crossing_basis": "mean",
+        }
+
+    profiles_out = build_profile_table(rows)
+    marginal_n = sum(1 for r in rows if r.get("sweep_family"))
+    profile_n = sum(1 for r in rows if r.get("sweep_profile_name"))
+
+    return {
+        "run_id": run_meta.get("run_id", run_dir.name),
+        "is_sweep": True,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "thresholds": thresholds,
+        "families": families_out,
+        "profiles": profiles_out,
+        "case_count": {"marginal": marginal_n, "profile": profile_n, "total": len(rows)},
+    }
+
+
+def write_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -> Path:
+    """Writes runs/<run_id>/aggregate.json. Safe to call unconditionally --
+    a no-op {"is_sweep": false} document for a plain (non-sweep) RunConfig
+    run, so callers don't need to check run_meta.json first."""
+    aggregate = build_aggregate(run_dir, thresholds)
+    out_path = run_dir / "aggregate.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as f:
+        json.dump(aggregate, f, indent=2)
+    return out_path

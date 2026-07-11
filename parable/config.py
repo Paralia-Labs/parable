@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 import yaml
 
@@ -136,6 +137,31 @@ class ShapeConfig(BaseModel):
 class ParadigmConfig(BaseModel):
     mode: str = "stub"
     save_intermediates: bool = True
+    # Deliberately defaults OFF pysdf's own default: paradigm/docs/sdf-sign-
+    # and-determinism-findings.md confirms pysdf's default sign mode is
+    # non-deterministic across identical runs. Validation numbers (field
+    # self-consistency, determinism checks) need a trustworthy backend by
+    # default -- see parable/CLAUDE.md's "Validation metrics -- design".
+    sdf_backend: Literal["pysdf", "handrolled"] = "handrolled"
+
+
+class EvaluationConfig(BaseModel):
+    # PLACEHOLDER -- not a sourced clinical/liner-fit tolerance yet. Label any
+    # number derived from this as assumed until a real value is sourced; see
+    # parable/CLAUDE.md's "Validation metrics -- design", Open decisions.
+    dr_tolerance_mm: float = 1.0
+    # None disables the repeat-run determinism check entirely. When set to N,
+    # every Nth case (by index within the run) gets one extra paradigm
+    # invocation to diff against its own first result.
+    determinism_check_every_n_cases: int | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.dr_tolerance_mm <= 0:
+            raise ValueError("dr_tolerance_mm must be positive")
+        if self.determinism_check_every_n_cases is not None and self.determinism_check_every_n_cases < 1:
+            raise ValueError("determinism_check_every_n_cases must be >= 1 when set")
+        return self
 
 
 class RunConfig(BaseModel):
@@ -146,6 +172,7 @@ class RunConfig(BaseModel):
     shape: ShapeConfig = Field(default_factory=ShapeConfig)
     perturbations: PerturbationConfig = Field(default_factory=PerturbationConfig)
     paradigm: ParadigmConfig = Field(default_factory=ParadigmConfig)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
 
 def load_config(path: Path) -> RunConfig:

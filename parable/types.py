@@ -29,6 +29,7 @@ class CasePaths:
     perturbed_mesh: Path
     paradigm_result: Path
     metrics: Path
+    dr_diff: Path
     case_json: Path
     bone_mesh: Path | None = None
 
@@ -64,3 +65,43 @@ class ParadigmResult:
     runtime_seconds: float | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
     raw_metrics: dict[str, Any] = field(default_factory=dict)
+    cap_detected: bool | None = None
+
+
+@dataclass
+class EvaluationResult:
+    """The full per-case scoring result — see parable/CLAUDE.md's "Validation
+    metrics -- design" section for the rationale behind each field. Fields
+    are optional-heavy by design (matching ParadigmResult's own style): most
+    cases won't have a repeat-run, stub-mode cases never have field metrics,
+    only sampled cases carry a determinism check.
+    """
+
+    success: bool
+    failure_stage: str | None
+    failure_reason: str | None
+    runtime_seconds: float | None
+    cap_detected: bool | None
+    # pose family -- always computed when recovered_origin/axis are present.
+    # Deliberately NOT populated for isotropic_scale -- paradigm has no
+    # scale-recovery mechanism to score against; see the config.py/CLAUDE.md
+    # callout before wiring a scale metric in here.
+    origin_error_mm: float | None
+    axis_error_degrees: float | None
+    # field self-consistency family -- present only when a clean-baseline
+    # invocation ran (mode="api" + save_intermediates) and both runs succeeded.
+    dr_rms_mm: float | None = None
+    dr_max_abs_mm: float | None = None
+    dr_p95_abs_mm: float | None = None
+    dr_accuracy_pct: float | None = None
+    dr_spatial_breakdown: dict[str, float] | None = None  # {"distal":.., "shaft":.., "proximal":..}
+    dr_diff_grid_path: str | None = None
+    dr_baseline_heatmap_json_path: str | None = None
+    # determinism family -- present only on sampled repeat-run cases.
+    repeat_max_abs_diff_mm: float | None = None
+    repeat_bitwise_identical: bool | None = None
+    # always recorded -- makes backend/config comparisons auditable later.
+    sdf_backend: str = ""
+
+    def to_json_dict(self) -> dict[str, Any]:
+        return asdict(self)

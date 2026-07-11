@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import numpy as np
+import yaml
 
 from paradigm.api import write_stl
 from parable.config import load_config
@@ -14,8 +16,12 @@ from parable.perturbations.mesh_hole import apply_mesh_hole_perturbation
 from parable.perturbations.mesh_duplicate_faces import apply_mesh_duplicate_faces_perturbation
 from parable.perturbations.gaussian_surface_noise import apply_gaussian_surface_noise_perturbation
 from parable.runners.paradigm_adapter import run_paradigm
-from parable.evaluation.metrics import evaluate_pose_recovery
-from parable.storage.io import write_json, append_manifest_row
+from parable.evaluation.metrics import evaluate_case
+from parable.evaluation.field_metrics import load_dr_grid, compute_field_metrics
+from parable.evaluation.determinism import check_repeat_determinism
+from parable.evaluation.aggregate import write_aggregate
+from parable.storage.io import write_json, write_npy, append_manifest_row
+from parable.sweep_config import SweepConfig, expand_sweep, _seeds_for_slot
 from parable.types import CasePaths, GroundTruth, SyntheticCase
 
 
@@ -32,6 +38,7 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
         perturbed_mesh=case_dir / "perturbed_mesh.stl",
         paradigm_result=case_dir / "paradigm_result.json",
         metrics=case_dir / "metrics.json",
+        dr_diff=case_dir / "dr_diff.npy",
         case_json=case_dir / "case.json",
         bone_mesh=(case_dir / "bone_mesh.stl") if save_bone_mesh else None,
     )
@@ -42,6 +49,7 @@ def _run_one_case(
     shape_seed: int, pose_seed: int, scale_seed: int, noise_seed: int, decimation_seed: int, mesh_hole_seed: int,
     mesh_duplicate_faces_seed: int,
     cfg,
+    case_index: int = 0,
 ) -> dict:
     pose_rng = np.random.default_rng(pose_seed)
     scale_rng = np.random.default_rng(scale_seed)
@@ -107,13 +115,67 @@ def _run_one_case(
     result = run_paradigm(
         paths.perturbed_mesh, case_id=case_id, mode=cfg.paradigm.mode,
         save_intermediates=cfg.paradigm.save_intermediates,
-        output_dir=intermediates_dir,
+        output_dir=intermediates_dir, sdf_backend=cfg.paradigm.sdf_backend,
     )
     write_json(paths.paradigm_result, result.__dict__)
 
-    metrics = evaluate_pose_recovery(gt, result)
-    write_json(paths.metrics, metrics)
+    # Field self-consistency + determinism are only computable in real mode,
+    # with intermediates on disk to read the dr array from (paradigm.api
+    # never returns the full dr array directly -- see field_metrics.py).
+    # Stub mode never writes a heatmap.json, so both stay None there, same
+    # as any other real-paradigm-only signal.
+    field_stats = None
+    dr_diff_grid_path = None
+    dr_baseline_heatmap_json_path = None
+    repeat_check = None
 
+    if cfg.paradigm.mode == "api" and cfg.paradigm.save_intermediates and result.success:
+        perturbed_heatmap_path = intermediates_dir / f"{case_id}_heatmap.json"
+
+        # The clean baseline for field-consistency comparison is `scaled` --
+        # the mesh after pose+scale but before any non-invertible defect --
+        # not the original pre-perturbation mesh. paradigm PCA-realigns every
+        # mesh to a canonical frame as its own first pipeline stage, so dR
+        # lives in that canonical frame already; `scaled` is what isolates
+        # exactly the non-invertible defects' effect on the field. See
+        # parable/CLAUDE.md's "Validation metrics -- design".
+        baseline_case_id = f"{case_id}_baseline"
+        baseline_result = run_paradigm(
+            mesh=scaled, case_id=baseline_case_id, mode="api",
+            save_intermediates=True, output_dir=intermediates_dir,
+            sdf_backend=cfg.paradigm.sdf_backend,
+        )
+        baseline_heatmap_path = intermediates_dir / f"{baseline_case_id}_heatmap.json"
+
+        if baseline_result.success and perturbed_heatmap_path.exists() and baseline_heatmap_path.exists():
+            baseline_grid, _, _ = load_dr_grid(baseline_heatmap_path)
+            perturbed_grid, _, _ = load_dr_grid(perturbed_heatmap_path)
+            field_stats, diff_grid = compute_field_metrics(
+                baseline_grid, perturbed_grid, cfg.evaluation.dr_tolerance_mm,
+            )
+            write_npy(paths.dr_diff, diff_grid)
+            dr_diff_grid_path = str(paths.dr_diff)
+            dr_baseline_heatmap_json_path = str(baseline_heatmap_path)
+
+        every_n = cfg.evaluation.determinism_check_every_n_cases
+        if every_n is not None and case_index % every_n == 0 and perturbed_heatmap_path.exists():
+            repeat_check = check_repeat_determinism(
+                mesh_path=paths.perturbed_mesh, case_id=case_id,
+                sdf_backend=cfg.paradigm.sdf_backend,
+                first_heatmap_json_path=perturbed_heatmap_path,
+                output_dir=intermediates_dir,
+            )
+
+    evaluation = evaluate_case(
+        gt, result, cfg.paradigm.sdf_backend,
+        field_metrics=field_stats,
+        dr_diff_grid_path=dr_diff_grid_path,
+        dr_baseline_heatmap_json_path=dr_baseline_heatmap_json_path,
+        repeat_check=repeat_check,
+    )
+    write_json(paths.metrics, evaluation.to_json_dict())
+
+    spatial = evaluation.dr_spatial_breakdown or {}
     return {
         "case_id": case_id,
         "shape_seed": shape_seed,
@@ -136,11 +198,22 @@ def _run_one_case(
             (d["actual_length_mm"] for d in mesh_duplicate_faces_report.get("duplicates", [])), default=None,
         ),
         "noise_sigma_mm": noise_report.get("sigma_mm"),
-        "success": metrics["success"],
-        "origin_error_mm": metrics["origin_error_mm"],
-        "axis_error_degrees": metrics["axis_error_degrees"],
-        "failure_stage": metrics["failure_stage"],
-        "runtime_seconds": metrics["runtime_seconds"],
+        "success": evaluation.success,
+        "origin_error_mm": evaluation.origin_error_mm,
+        "axis_error_degrees": evaluation.axis_error_degrees,
+        "failure_stage": evaluation.failure_stage,
+        "runtime_seconds": evaluation.runtime_seconds,
+        "cap_detected": evaluation.cap_detected,
+        "sdf_backend": evaluation.sdf_backend,
+        "dr_rms_mm": evaluation.dr_rms_mm,
+        "dr_max_abs_mm": evaluation.dr_max_abs_mm,
+        "dr_p95_abs_mm": evaluation.dr_p95_abs_mm,
+        "dr_accuracy_pct": evaluation.dr_accuracy_pct,
+        "dr_spatial_distal_mm": spatial.get("distal"),
+        "dr_spatial_shaft_mm": spatial.get("shaft"),
+        "dr_spatial_proximal_mm": spatial.get("proximal"),
+        "repeat_max_abs_diff_mm": evaluation.repeat_max_abs_diff_mm,
+        "repeat_bitwise_identical": evaluation.repeat_bitwise_identical,
     }
 
 
@@ -185,7 +258,7 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
         try:
             row = _run_one_case(
                 run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, decimation_seed, mesh_hole_seed,
-                mesh_duplicate_faces_seed, cfg,
+                mesh_duplicate_faces_seed, cfg, case_index=idx,
             )
         except Exception as exc:
             # One case's unexpected failure shouldn't abort the rest of the
@@ -214,6 +287,17 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
                 "axis_error_degrees": None,
                 "failure_stage": "harness",
                 "runtime_seconds": None,
+                "cap_detected": None,
+                "sdf_backend": cfg.paradigm.sdf_backend,
+                "dr_rms_mm": None,
+                "dr_max_abs_mm": None,
+                "dr_p95_abs_mm": None,
+                "dr_accuracy_pct": None,
+                "dr_spatial_distal_mm": None,
+                "dr_spatial_shaft_mm": None,
+                "dr_spatial_proximal_mm": None,
+                "repeat_max_abs_diff_mm": None,
+                "repeat_bitwise_identical": None,
             }
             print(f"{case_id}: harness error: {exc}")
 
@@ -225,6 +309,72 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
     return run_dir
 
 
+def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
+    """Runs a structured severity-level x seed-count sweep (see
+    parable/sweep_config.py). Reuses _run_one_case verbatim per case -- it's
+    already agnostic to run_id/num_cases/base_seed -- so this is purely an
+    orchestration layer on top of the same per-case execution path
+    run_config() uses. Writes 3 extra manifest columns (sweep_family,
+    sweep_profile_name, sweep_severity_json; empty for a plain RunConfig run)
+    and, at the end, writes runs/<run_id>/aggregate.json via
+    evaluation/aggregate.py -- the one computed artifact both this run's
+    severity curves and the viewer read, so they can't drift apart.
+    """
+    cases = expand_sweep(sweep)
+    run_dir = sweep.output_root / sweep.run_id
+    manifest_path = run_dir / "manifest.csv"
+
+    write_json(run_dir / "run_meta.json", {
+        "run_id": sweep.run_id,
+        "paradigm_mode": sweep.paradigm.mode,
+        "num_cases": len(cases),
+        "base_seed": sweep.base_seed,
+        "is_sweep": True,
+        "sweep_families": [f for f, spec in sweep.families.items() if spec.enabled],
+        "sweep_profiles": [p.name for p in sweep.profiles],
+    })
+
+    for i, case in enumerate(cases):
+        if should_cancel is not None and should_cancel():
+            break
+
+        seeds = _seeds_for_slot(sweep.base_seed, case.seed_index)
+        try:
+            row = _run_one_case(
+                run_dir, case.case_id, seeds["shape_seed"], seeds["pose_seed"], seeds["scale_seed"],
+                seeds["noise_seed"], seeds["decimation_seed"], seeds["mesh_hole_seed"],
+                seeds["mesh_duplicate_faces_seed"], case.run_config, case_index=i,
+            )
+        except Exception as exc:
+            row = {
+                "case_id": case.case_id, "shape_seed": seeds["shape_seed"], "pose_seed": seeds["pose_seed"],
+                "scale_seed": seeds["scale_seed"], "noise_seed": seeds["noise_seed"],
+                "decimation_seed": seeds["decimation_seed"], "mesh_hole_seed": seeds["mesh_hole_seed"],
+                "mesh_duplicate_faces_seed": seeds["mesh_duplicate_faces_seed"],
+                "rotation_degrees": None, "translation_mm": None, "scale_factor": None,
+                "decimation_reduction": None, "mesh_hole_count": None, "mesh_hole_max_length_mm": None,
+                "mesh_duplicate_faces_count": None, "mesh_duplicate_faces_max_length_mm": None,
+                "noise_sigma_mm": None, "success": False, "origin_error_mm": None,
+                "axis_error_degrees": None, "failure_stage": "harness", "runtime_seconds": None,
+                "cap_detected": None, "sdf_backend": sweep.paradigm.sdf_backend,
+                "dr_rms_mm": None, "dr_max_abs_mm": None, "dr_p95_abs_mm": None, "dr_accuracy_pct": None,
+                "dr_spatial_distal_mm": None, "dr_spatial_shaft_mm": None, "dr_spatial_proximal_mm": None,
+                "repeat_max_abs_diff_mm": None, "repeat_bitwise_identical": None,
+            }
+            print(f"{case.case_id}: harness error: {exc}")
+
+        row["sweep_family"] = case.sweep_family
+        row["sweep_profile_name"] = case.sweep_profile_name
+        row["sweep_severity_json"] = json.dumps(case.severities)
+        append_manifest_row(manifest_path, row)
+
+        if on_progress is not None:
+            on_progress(i + 1, len(cases), case.case_id)
+
+    write_aggregate(run_dir)
+    return run_dir
+
+
 def run(config_path: Path) -> None:
     cfg = load_config(config_path)
     run_dir = run_config(
@@ -233,6 +383,27 @@ def run(config_path: Path) -> None:
     )
     print(f"Wrote run: {run_dir}")
     print(f"Manifest: {run_dir / 'manifest.csv'}")
+
+
+def sweep(config_path: Path) -> None:
+    with config_path.open("r", encoding="utf-8") as f:
+        sweep_cfg = SweepConfig.model_validate(yaml.safe_load(f))
+    run_dir = run_sweep(
+        sweep_cfg,
+        on_progress=lambda done, total, case_id: print(f"{case_id} ({done}/{total})"),
+    )
+    print(f"Wrote sweep run: {run_dir}")
+    print(f"Manifest: {run_dir / 'manifest.csv'}")
+    print(f"Aggregate: {run_dir / 'aggregate.json'}")
+
+
+def aggregate_cmd(run_dir: Path, threshold_overrides: list[str]) -> None:
+    thresholds = {}
+    for item in threshold_overrides:
+        key, _, value = item.partition("=")
+        thresholds[key] = float(value)
+    out_path = write_aggregate(run_dir, thresholds or None)
+    print(f"Wrote {out_path}")
 
 
 def viewer(run_dir: Path | None, config_path: Path | None, host: str, port: int) -> None:
@@ -265,6 +436,16 @@ def main() -> None:
     run_parser = sub.add_parser("run")
     run_parser.add_argument("--config", type=Path, required=True)
 
+    sweep_parser = sub.add_parser("sweep")
+    sweep_parser.add_argument("--config", type=Path, required=True)
+
+    aggregate_parser = sub.add_parser("aggregate")
+    aggregate_parser.add_argument("--run", type=Path, required=True, help="run directory, e.g. runs/sweep_001")
+    aggregate_parser.add_argument(
+        "--threshold", action="append", default=[], metavar="METRIC=VALUE",
+        help="override a default acceptance threshold, e.g. --threshold dr_accuracy_pct=85",
+    )
+
     viewer_parser = sub.add_parser("viewer")
     viewer_group = viewer_parser.add_mutually_exclusive_group(required=False)
     viewer_group.add_argument("--run", type=Path, help="run directory to open first, e.g. runs/dev_run")
@@ -276,6 +457,10 @@ def main() -> None:
 
     if args.command == "run":
         run(args.config)
+    elif args.command == "sweep":
+        sweep(args.config)
+    elif args.command == "aggregate":
+        aggregate_cmd(args.run, args.threshold)
     elif args.command == "viewer":
         viewer(args.run, args.config, args.host, args.port)
 
