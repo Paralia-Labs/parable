@@ -388,7 +388,7 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
         if on_progress is not None:
             on_progress(i + 1, len(cases), case.case_id)
 
-    write_aggregate(run_dir)
+    write_aggregate(run_dir, {"dr_accuracy_pct": sweep.pass_threshold_pct})
     return run_dir
 
 

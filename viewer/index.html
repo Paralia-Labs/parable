@@ -27,6 +27,17 @@
 <script type="module" src="/content-system/06_Code/components/theme-toggle.js"></script>
 <style>
   * { box-sizing: border-box; }
+  /* app-chrome.css positions theme-toggle absolute against <main> (documented,
+     shared-across-apps pattern) -- fine while main's content fits the
+     viewport, but main scrolls (overflow-y:auto) and an absolutely-positioned
+     descendant of a scrolling container scrolls with it. The sweep UI made
+     the Generate form tall enough that main now actually scrolls, exposing
+     this. Overriding to fixed here (not in the shared submodule, since other
+     apps may rely on the documented pattern) pins it to the viewport instead,
+     matching what a theme toggle should do. Same specificity as
+     app-chrome.css's rule; wins on source order since this <style> loads
+     after that stylesheet's <link>. */
+  theme-toggle { position: fixed; }
   html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); }
   body {
     font-family: var(--font-mono);
@@ -142,14 +153,13 @@
   .generate-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
   .generate-form .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .generate-form .perturb-row { display: flex; align-items: center; gap: 10px; }
-  .profile-card {
-    display: flex; flex-direction: column; gap: 10px;
-    padding: 12px; margin-bottom: 10px;
-    border: 1px solid var(--color-rule); border-radius: var(--radius-md);
-  }
-  .profile-card-header { display: flex; align-items: center; gap: 10px; }
-  .profile-family-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .profile-family-row .cs-input-group { flex: 1; min-width: 100px; }
+  /* .cs-input-group sets its own display:flex (content-system components.css),
+     same specificity as the browser's [hidden]{display:none} -- author rules
+     win that tie, so a plain [hidden] toggle on a .cs-input-group silently
+     does nothing. Same fix pattern as .view[hidden]/.rail-section[hidden]
+     above, added here (not in the shared submodule) since only this form's
+     fields combine hidden-toggling with .cs-input-group. */
+  .generate-form .cs-input-group[hidden] { display: none; }
 
   /* ---- Overview ---- */
   .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
@@ -489,19 +499,32 @@
         </div>
 
         <div id="fields-sweep-perturb" hidden>
-          <div class="rail-heading">Severity sweep — one family at a time</div>
-          <p class="rail-note">Each enabled family below sweeps its severity across the given levels, holding
-            every other family disabled, producing one dose-response curve per family in the run overview.</p>
-          <div id="sweep-family-fields"></div>
-        </div>
+          <div class="rail-heading">Severity sweep</div>
+          <p class="rail-note">Each family you enable below is tested across its own Min–Max range, one family
+            at a time, with every other perturbation switched off — so any accuracy drop can be attributed to
+            that one family alone. <b>Resolution</b> and <b>Replicates</b> apply to every enabled family the
+            same way: Resolution spreads that many severities evenly across the range; Replicates repeats each
+            severity on that many independently-generated specimens, so the reported result is an average, not
+            one lucky or unlucky sample.</p>
 
-        <div id="fields-sweep-profiles" hidden>
-          <div class="rail-heading">Realistic profiles — combined perturbations</div>
-          <p class="rail-note">A profile combines &ge;2 families at fixed severities into one specimen, for the
-            operating-envelope cluster view. Optional — a sweep with no profiles still gets full severity-curve
-            panels, just no envelope view.</p>
-          <div id="profile-cards"></div>
-          <button type="button" class="cs-btn cs-btn--secondary" id="btn-add-profile">+ Add profile</button>
+          <div class="two-col">
+            <label class="cs-input-group">
+              <span class="cs-input-label">Resolution (severities per family)</span>
+              <input class="cs-input" type="number" id="sweep-resolution" value="5" min="2" step="1">
+            </label>
+            <label class="cs-input-group">
+              <span class="cs-input-label">Replicates per severity</span>
+              <input class="cs-input" type="number" id="sweep-replicates" value="3" min="1" step="1">
+            </label>
+          </div>
+          <label class="cs-input-group">
+            <span class="cs-input-label">Pass threshold — % of the output within tolerance of ground truth</span>
+            <input class="cs-input" type="number" id="sweep-pass-threshold" value="90" min="1" max="100" step="1">
+          </label>
+
+          <div id="sweep-family-fields"></div>
+
+          <p class="rail-note" id="sweep-cost-estimate"></p>
         </div>
 
         <div class="rail-heading">Paradigm mode</div>
@@ -2195,48 +2218,50 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
    ========================================================================== */
 
 // Single source of truth for the 8 sweepable families (sweep_config.py's
-// FAMILY_FIELD_MAP) -- drives both the marginal-sweep fields and the
-// per-profile family-row dropdown/companion fields below, rather than
-// hand-duplicating the same 8 families' shapes twice. isotropic_scale is
-// deliberately absent (paradigm has no scale-recovery mechanism to score
-// against -- see sweep_config.py's own comment).
-// defaultLevels mirrors the single-run form's own min/max range for the same
-// family (see the Rotation/Translation/etc. perturbation rows above) so
-// flipping a family "enabled" here produces a working sweep immediately,
-// the same way every other field on this form ships with a real default
-// rather than an empty box the user must fill in before anything works.
+// FAMILY_FIELD_MAP). isotropic_scale is deliberately absent (paradigm has no
+// scale-recovery mechanism to score against -- see sweep_config.py's own
+// comment).
+//
+// defaultMin/defaultMax are engineering-judgment starting points, NOT
+// measured breaking points -- picked to plausibly span from "should clearly
+// pass" to "likely breaks it" without wasting compute on an obviously-bad
+// extreme (e.g. rotation/translation/decimation extrapolate past the
+// single-run form's own "plausible scan" defaults; mesh-defect counts and
+// noise sigma follow the ranges described directly when this UI was
+// requested). Re-tune per family once a first sweep's threshold_crossing
+// data shows where the real falloff is.
+//
+// fixedDefault holds the non-swept side of a two-axis family (e.g. sweeping
+// mesh_hole_count still needs *some* hole length to produce a visible hole)
+// -- a constant, not a user-facing field, per the "too much control exposed"
+// simplification. gaussian_surface_noise's clip_mm=15 is a correctness fix,
+// not just a default: the perturbation's own built-in clip is 2.0mm
+// (config.py's GaussianSurfaceNoiseConfig) -- left at that while sweeping
+// sigma up to 10mm, every severity above ~2mm would get clipped down to the
+// same effective noise and the top of the curve would flatten out
+// meaninglessly. clip_mm has to scale with the intended sigma range.
 const SWEEP_FAMILIES = [
-  { key: "rotation", label: "Rotation", unit: "degrees", defaultLevels: "5, 10, 20, 30", companions: [] },
-  { key: "translation", label: "Translation", unit: "mm", defaultLevels: "10, 25, 50, 100", companions: [] },
-  { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultLevels: "0.1, 0.2, 0.3, 0.5", companions: [] },
-  { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultLevels: "1, 2, 3", companions: [
-    { name: "max_length_mm", label: "Fixed max length (mm)", default: 10.0 },
-  ]},
-  { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", defaultLevels: "5, 10, 15, 20", companions: [
-    { name: "min_count", label: "Fixed min count", default: 1 },
-    { name: "max_count", label: "Fixed max count", default: 1 },
-  ]},
-  { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", defaultLevels: "1, 2, 3", companions: [
-    { name: "max_length_mm", label: "Fixed max length (mm)", default: 10.0 },
-  ]},
-  { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", defaultLevels: "5, 10, 15, 20", companions: [
-    { name: "min_count", label: "Fixed min count", default: 1 },
-    { name: "max_count", label: "Fixed max count", default: 1 },
-  ]},
-  { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", defaultLevels: "0.5, 1.0, 1.5, 2.0", companions: [
-    { name: "clip_mm", label: "Fixed clip (mm, blank = default)", default: null },
-  ]},
+  { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 60, fixedDefault: {} },
+  { key: "translation", label: "Translation", unit: "mm", defaultMin: 0, defaultMax: 150, fixedDefault: {} },
+  { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultMin: 0, defaultMax: 0.8, fixedDefault: {} },
+  { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
+  // Min can't be 0 for the two "length" families: max_length_mm feeds
+  // MeshHoleConfig/MeshDuplicateFacesConfig, both of which reject
+  // max_length_mm<=0 ("must be positive", config.py) -- a zero-length hole
+  // isn't a valid concept the way zero *count* is. minExclusiveZero flags
+  // this so validateSweepFamilies catches a user-set Min of 0 with a clear
+  // message instead of a raw pydantic error from the server.
+  { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
+  { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
+  { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
+  { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", defaultMin: 0, defaultMax: 10, fixedDefault: { clip_mm: 15 } },
 ];
 
-function parseLevels(raw) {
-  return (raw || "").split(",").map(s => parseFloat(s.trim())).filter(v => !Number.isNaN(v));
-}
-
-// Companion fields are all either *_count (int) or *_mm (float) by
-// construction (see SWEEP_FAMILIES above) -- this naming convention is
-// enough to pick the right parse without a per-field type table.
-function parseCompanionValue(name, raw) {
-  return name.includes("count") ? parseInt(raw, 10) : parseFloat(raw);
+// n evenly-spaced points from min to max inclusive (n===1 -> just [min]).
+function linspace(min, max, n) {
+  if (n <= 1) return [min];
+  const step = (max - min) / (n - 1);
+  return Array.from({ length: n }, (_, i) => min + step * i);
 }
 
 function renderMarginalSweepFields() {
@@ -2244,7 +2269,7 @@ function renderMarginalSweepFields() {
   for (const fam of SWEEP_FAMILIES) {
     const heading = document.createElement("div");
     heading.className = "rail-heading";
-    heading.textContent = `${fam.label} severity sweep`;
+    heading.textContent = fam.label;
     container.appendChild(heading);
 
     const row = document.createElement("div");
@@ -2254,197 +2279,83 @@ function renderMarginalSweepFields() {
     toggle.textContent = "enabled";
     row.appendChild(toggle);
 
-    const levelsGroup = document.createElement("label");
-    levelsGroup.className = "cs-input-group";
-    levelsGroup.style.flex = "2";
-    levelsGroup.innerHTML = `<span class="cs-input-label">Levels, ${fam.unit} (comma-separated)</span>
-      <input class="cs-input" type="text" name="sweep_${fam.key}_levels" value="${fam.defaultLevels}">`;
-    row.appendChild(levelsGroup);
+    const minGroup = document.createElement("label");
+    minGroup.className = "cs-input-group";
+    minGroup.style.flex = "1";
+    minGroup.innerHTML = `<span class="cs-input-label">Min ${fam.unit}</span>
+      <input class="cs-input sweep-family-input" type="number" name="sweep_${fam.key}_min" value="${fam.defaultMin}" step="any">`;
+    row.appendChild(minGroup);
 
-    const seedsGroup = document.createElement("label");
-    seedsGroup.className = "cs-input-group";
-    seedsGroup.style.flex = "1";
-    seedsGroup.innerHTML = `<span class="cs-input-label">Seeds/level</span>
-      <input class="cs-input" type="number" name="sweep_${fam.key}_seeds_per_level" value="5" min="1" step="1">`;
-    row.appendChild(seedsGroup);
+    const maxGroup = document.createElement("label");
+    maxGroup.className = "cs-input-group";
+    maxGroup.style.flex = "1";
+    maxGroup.innerHTML = `<span class="cs-input-label">Max ${fam.unit}</span>
+      <input class="cs-input sweep-family-input" type="number" name="sweep_${fam.key}_max" value="${fam.defaultMax}" step="any">`;
+    row.appendChild(maxGroup);
 
     container.appendChild(row);
-
-    if (fam.companions.length) {
-      const companionRow = document.createElement("div");
-      companionRow.className = "perturb-row";
-      for (const c of fam.companions) {
-        const g = document.createElement("label");
-        g.className = "cs-input-group";
-        g.style.flex = "1";
-        const valueAttr = c.default !== null ? ` value="${c.default}"` : "";
-        g.innerHTML = `<span class="cs-input-label">${c.label}</span>
-          <input class="cs-input" type="number" name="sweep_${fam.key}_fixed_${c.name}"${valueAttr} step="0.5">`;
-        companionRow.appendChild(g);
-      }
-      container.appendChild(companionRow);
-    }
   }
 }
 
-function readFamilySweep(form, fam) {
+function readFamilySweep(form, fam, resolution, replicates) {
   const data = new FormData(form);
   const enabled = !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`).on;
-  const levels = parseLevels(data.get(`sweep_${fam.key}_levels`));
-  const seedsPerLevel = parseInt(data.get(`sweep_${fam.key}_seeds_per_level`), 10) || 5;
-  const fixedParams = {};
-  for (const c of fam.companions) {
-    const raw = data.get(`sweep_${fam.key}_fixed_${c.name}`);
-    if (raw !== null && raw !== "") fixedParams[c.name] = parseCompanionValue(c.name, raw);
+  const min = parseFloat(data.get(`sweep_${fam.key}_min`));
+  const max = parseFloat(data.get(`sweep_${fam.key}_max`));
+  let levels = (Number.isNaN(min) || Number.isNaN(max)) ? [] : linspace(min, max, resolution);
+  // mesh_hole_count/mesh_duplicate_faces_count sweep an int field
+  // (min_count/max_count, config.py) via a model_copy(update=...) that
+  // skips validation -- a fractional linspace point would silently write a
+  // float into an int field, so these two families must round.
+  if (fam.integer) levels = levels.map(v => Math.round(v));
+  return { enabled, min, max, levels, seeds_per_level: replicates, fixed_params: fam.fixedDefault };
+}
+
+function readSweepGlobals(form) {
+  const data = new FormData(form);
+  return {
+    resolution: parseInt(document.getElementById("sweep-resolution").value, 10) || 5,
+    replicates: parseInt(document.getElementById("sweep-replicates").value, 10) || 3,
+    passThresholdPct: parseFloat(document.getElementById("sweep-pass-threshold").value),
+  };
+}
+
+// Live "~N cases, ~M min" readout so a Resolution/Replicates/range choice's
+// cost is visible before submitting, not discovered by waiting.
+const SECONDS_PER_API_CASE = 7; // paradigm/README.md's grid-free-backend Perf table, ~6.3-7.6s/invocation
+
+function updateSweepCostEstimate(form) {
+  const el = document.getElementById("sweep-cost-estimate");
+  if (!el) return;
+  const { resolution, replicates } = readSweepGlobals(form);
+  const enabledCount = SWEEP_FAMILIES.filter(fam =>
+    !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`)?.on
+  ).length;
+  const totalCases = enabledCount * resolution * replicates;
+  const mode = new FormData(form).get("paradigm_mode") || "stub";
+  let text = `~${totalCases} case${totalCases === 1 ? "" : "s"}`;
+  if (mode === "api" && totalCases > 0) {
+    const minutes = (totalCases * SECONDS_PER_API_CASE) / 60;
+    text += ` — roughly ${minutes < 1 ? "under a minute" : `~${minutes.toFixed(minutes < 10 ? 1 : 0)} min`} (approximate)`;
   }
-  return { enabled, levels, seeds_per_level: seedsPerLevel, fixed_params: fixedParams };
+  el.textContent = enabledCount === 0 ? "Enable at least one family to see an estimate." : text;
 }
 
-// ── Realistic-profile builder: repurposes the same chip-toggle/cs-input
-//    building blocks as the marginal-sweep fields above, but as a dynamic
-//    add/remove list (a profile needs >=2 families, each user-chosen) ──
-
-let profileCounter = 0;
-
-function familyOptionsHtml(excludeKeys) {
-  return SWEEP_FAMILIES
-    .filter(f => !excludeKeys.includes(f.key))
-    .map(f => `<option value="${f.key}">${f.label}</option>`)
-    .join("");
-}
-
-function renderProfileFamilyCompanions(row) {
-  const famKey = row.querySelector(".profile-family-select").value;
-  const fam = SWEEP_FAMILIES.find(f => f.key === famKey);
-  const companionsEl = row.querySelector(".profile-family-companions");
-  companionsEl.innerHTML = "";
-  for (const c of (fam ? fam.companions : [])) {
-    const g = document.createElement("label");
-    g.className = "cs-input-group";
-    const valueAttr = c.default !== null ? ` value="${c.default}"` : "";
-    g.innerHTML = `<span class="cs-input-label">${c.label}</span>
-      <input class="cs-input profile-companion-input" data-companion="${c.name}" type="number"${valueAttr} step="0.5">`;
-    companionsEl.appendChild(g);
-  }
-}
-
-// Excludes each row's own currently-chosen family from every *other* row's
-// dropdown, so one profile can't silently collide two families onto the
-// same severities key -- recomputed after every add/remove/change.
-function refreshProfileFamilyDropdowns(cardEl) {
-  const rows = [...cardEl.querySelectorAll(".profile-family-row")];
-  const chosen = rows.map(r => r.querySelector(".profile-family-select").value);
-  rows.forEach((row, i) => {
-    const select = row.querySelector(".profile-family-select");
-    const current = select.value;
-    const exclude = chosen.filter((_, j) => j !== i);
-    select.innerHTML = familyOptionsHtml(exclude);
-    if ([...select.options].some(o => o.value === current)) select.value = current;
-    renderProfileFamilyCompanions(row);
-  });
-}
-
-function addProfileFamilyRow(cardEl) {
-  const row = document.createElement("div");
-  row.className = "profile-family-row";
-  row.innerHTML = `
-    <select class="cs-select profile-family-select"></select>
-    <label class="cs-input-group">
-      <span class="cs-input-label">Severity value</span>
-      <input class="cs-input profile-severity-input" type="number" step="0.5" value="0">
-    </label>
-    <div class="profile-family-companions" style="display:flex; gap:10px; flex:2;"></div>
-    <button type="button" class="cs-btn cs-btn--secondary remove-family-row">remove</button>
-  `;
-  cardEl.querySelector(".profile-family-rows").appendChild(row);
-  row.querySelector(".profile-family-select").addEventListener("change", () => {
-    renderProfileFamilyCompanions(row);
-    refreshProfileFamilyDropdowns(cardEl);
-  });
-  row.querySelector(".remove-family-row").addEventListener("click", () => {
-    row.remove();
-    refreshProfileFamilyDropdowns(cardEl);
-  });
-  refreshProfileFamilyDropdowns(cardEl);
-}
-
-function addProfileCard() {
-  profileCounter += 1;
-  const card = document.createElement("div");
-  card.className = "profile-card";
-  card.innerHTML = `
-    <div class="profile-card-header">
-      <label class="cs-input-group" style="flex:1;">
-        <span class="cs-input-label">Profile name</span>
-        <input class="cs-input profile-name-input" type="text" value="profile_${profileCounter}">
-      </label>
-      <label class="cs-input-group" style="flex:1;">
-        <span class="cs-input-label">Seeds</span>
-        <input class="cs-input profile-seeds-input" type="number" value="10" min="1" step="1">
-      </label>
-      <button type="button" class="cs-btn cs-btn--secondary remove-profile-card">remove profile</button>
-    </div>
-    <div class="profile-family-rows"></div>
-    <button type="button" class="cs-btn cs-btn--secondary add-family-row">+ Add family</button>
-  `;
-  document.getElementById("profile-cards").appendChild(card);
-  card.querySelector(".remove-profile-card").addEventListener("click", () => card.remove());
-  card.querySelector(".add-family-row").addEventListener("click", () => addProfileFamilyRow(card));
-  addProfileFamilyRow(card);
-  addProfileFamilyRow(card); // a profile needs >=2 families -- start with 2
-}
-
-function buildProfilesFromForm() {
-  const profiles = [];
-  for (const card of document.querySelectorAll(".profile-card")) {
-    const name = card.querySelector(".profile-name-input").value.trim();
-    const seeds = parseInt(card.querySelector(".profile-seeds-input").value, 10) || 10;
-    const families = {};
-    for (const row of card.querySelectorAll(".profile-family-row")) {
-      const famKey = row.querySelector(".profile-family-select").value;
-      const severity = parseFloat(row.querySelector(".profile-severity-input").value);
-      const params = {};
-      for (const input of row.querySelectorAll(".profile-companion-input")) {
-        if (input.value !== "") params[input.dataset.companion] = parseCompanionValue(input.dataset.companion, input.value);
-      }
-      families[famKey] = { severity_value: Number.isNaN(severity) ? 0 : severity, params };
-    }
-    if (name && Object.keys(families).length >= 2) profiles.push({ name, seeds, families });
-  }
-  return profiles;
-}
-
-// Client-side check mirroring RealisticProfile's own >=2-families validator
-// -- catches an obviously-invalid profile before a round trip to the
-// server produces a less useful pydantic error message.
-function validateProfileCards() {
-  for (const card of document.querySelectorAll(".profile-card")) {
-    const name = card.querySelector(".profile-name-input").value.trim();
-    const rowCount = card.querySelectorAll(".profile-family-row").length;
-    if (!name) return "Every profile needs a name.";
-    if (rowCount < 2) return `Profile "${name}" needs at least 2 families (a single-family profile is just a marginal-sweep level).`;
-  }
-  return null;
-}
-
-// Client-side check mirroring SeveritySweep's own validator (enabled
-// requires non-empty levels) -- an "enabled" toggle with no levels typed in
-// is an easy state to land in while exploring the form (e.g. clicking every
-// family's toggle to see what appears, without filling in levels for all of
-// them), and previously surfaced as a wall of one-per-family pydantic
-// errors instead of one clear, actionable message.
+// Simplified validation: is there at least one enabled family, and is every
+// enabled family's range sane? Replaces the old per-family "levels" and
+// profile validators now that ranges are two plain numbers instead of a
+// hand-typed list and profiles are gone.
 function validateSweepFamilies(form) {
-  const readAll = SWEEP_FAMILIES.map(fam => ({ fam, sweep: readFamilySweep(form, fam) }));
-  const enabled = readAll.filter(r => r.sweep.enabled);
-  const emptyFamilies = enabled.filter(r => r.sweep.levels.length === 0).map(r => r.fam.label);
-  if (emptyFamilies.length === 1) {
-    return `"${emptyFamilies[0]}" is enabled but has no levels — add at least one severity level, or switch it off.`;
-  }
-  if (emptyFamilies.length > 1) {
-    return `These families are enabled but have no levels — add at least one severity level for each, or switch them off: ${emptyFamilies.join(", ")}.`;
-  }
-  if (enabled.length === 0 && document.querySelectorAll(".profile-card").length === 0) {
-    return "Enable at least one family, or add a profile, before generating a sweep.";
+  const { resolution, replicates } = readSweepGlobals(form);
+  if (resolution < 2) return "Resolution must be at least 2 (one point can't show a trend).";
+  if (replicates < 1) return "Replicates must be at least 1.";
+  const enabled = SWEEP_FAMILIES.filter(fam => !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`).on);
+  if (enabled.length === 0) return "Enable at least one family before generating a sweep.";
+  for (const fam of enabled) {
+    const sweep = readFamilySweep(form, fam, resolution, replicates);
+    if (Number.isNaN(sweep.min) || Number.isNaN(sweep.max)) return `"${fam.label}" needs both a Min and a Max.`;
+    if (sweep.min > sweep.max) return `"${fam.label}"'s Min must be ≤ its Max.`;
+    if (fam.minExclusiveZero && sweep.min <= 0) return `"${fam.label}"'s Min must be greater than 0 (a zero-length hole isn't a valid defect).`;
   }
   return null;
 }
@@ -2454,7 +2365,6 @@ function onRunTypeChange() {
   document.getElementById("field-num-cases").hidden = isSweep;
   document.getElementById("fields-single-perturb").hidden = isSweep;
   document.getElementById("fields-sweep-perturb").hidden = !isSweep;
-  document.getElementById("fields-sweep-profiles").hidden = !isSweep;
   // SweepConfig.paradigm defaults sdf_backend to "handrolled" (deterministic,
   // trustworthy per-severity numbers matter most for a sweep) -- unlike
   // RunConfig's "pysdf" default. Since the submitted config always sends an
@@ -2462,16 +2372,18 @@ function onRunTypeChange() {
   // overrides the sweep's own intended default.
   const sdfSelect = document.querySelector('select[name="sdf_backend"]');
   if (sdfSelect) sdfSelect.value = isSweep ? "handrolled" : "pysdf";
+  if (isSweep) updateSweepCostEstimate(document.getElementById("generate-form"));
 }
 
 function buildSweepConfigFromForm(form) {
   const data = new FormData(form);
+  const { resolution, replicates, passThresholdPct } = readSweepGlobals(form);
   const families = {};
-  for (const fam of SWEEP_FAMILIES) families[fam.key] = readFamilySweep(form, fam);
+  for (const fam of SWEEP_FAMILIES) families[fam.key] = readFamilySweep(form, fam, resolution, replicates);
   const config = {
     base_seed: parseInt(data.get("base_seed"), 10) || 0,
     families,
-    profiles: buildProfilesFromForm(),
+    pass_threshold_pct: Number.isNaN(passThresholdPct) ? 90 : passThresholdPct,
     paradigm: {
       mode: data.get("paradigm_mode") || "stub",
       sdf_backend: data.get("sdf_backend") || "handrolled",
@@ -2551,7 +2463,7 @@ async function submitGenerateForm(e) {
   errEl.hidden = true;
   const isSweep = document.getElementById("run-type-select").value === "sweep";
   if (isSweep) {
-    const validationError = validateSweepFamilies(e.target) || validateProfileCards();
+    const validationError = validateSweepFamilies(e.target);
     if (validationError) {
       errEl.textContent = validationError;
       errEl.hidden = false;
@@ -2576,7 +2488,14 @@ document.getElementById("generate-form").addEventListener("submit", submitGenera
 document.getElementById("btn-new-run-empty").addEventListener("click", () => navigateTo("__new__"));
 renderMarginalSweepFields();
 document.getElementById("run-type-select").addEventListener("change", onRunTypeChange);
-document.getElementById("btn-add-profile").addEventListener("click", addProfileCard);
+
+// Live cost estimate: recompute on every input that affects it. chip-toggle
+// changes bubble as a "chip-toggle" custom event (delegated at the form
+// level so per-family listeners aren't needed); plain inputs use "input".
+const generateFormEl = document.getElementById("generate-form");
+generateFormEl.addEventListener("chip-toggle", () => updateSweepCostEstimate(generateFormEl));
+generateFormEl.addEventListener("input", () => updateSweepCostEstimate(generateFormEl));
+generateFormEl.addEventListener("change", () => updateSweepCostEstimate(generateFormEl));
 
 /* ==========================================================================
    Render dispatch

@@ -85,12 +85,22 @@ class SweepConfig(BaseModel):
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     families: dict[str, SeveritySweep] = Field(default_factory=dict)
     profiles: list[RealisticProfile] = Field(default_factory=list)
+    # The pass/fail cutoff for dr_accuracy_pct (% of the output grid within
+    # tolerance of ground truth) used by write_aggregate's threshold_crossing
+    # computation for every non-invertible defect family. Rotation/translation
+    # keep their own axis_error_degrees/origin_error_mm thresholds at
+    # aggregate.py's built-in defaults -- this field only overrides the one
+    # metric the viewer's Generate form exposes as a single, user-facing
+    # "pass threshold" slider.
+    pass_threshold_pct: float = 90.0
 
     @model_validator(mode="after")
     def _check_family_keys(self):
         for fam in self.families:
             if fam not in FAMILY_FIELD_MAP:
                 raise ValueError(f"unknown family {fam!r}")
+        if not (0 < self.pass_threshold_pct <= 100):
+            raise ValueError("pass_threshold_pct must be in (0, 100]")
         return self
 
 

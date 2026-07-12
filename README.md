@@ -209,51 +209,61 @@ The five-stage perturbation chain runs entirely in memory — each `apply_x_pert
 
 This, plus a matching fix to `paradigm`'s binary STL reader/writer (vectorized numpy I/O instead of a per-triangle Python loop — see `paradigm/CLAUDE.md`), took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally (~8x), with confirmed linear scaling to 50 cases. Full profiling data, the options considered, and why each was (or wasn't) worth doing live in `01_Docs/Design_Rationale/070526_Parable_Performance_Trade_Study_0.0.md` at the `PAR-2026_PARALIA` project root (three levels up from this file, not inside `parable/` or `06_Code/`) — read that before changing perturbation I/O patterns or `mesh_io.py` again.
 
-## Severity sweeps — dose-response curves and the operating envelope
+## Severity sweeps — dose-response curves against a pass/fail threshold
 
 A plain run (above) draws each case's perturbation severities independently at random — good for
 exploratory/stress testing, but it doesn't answer "at what severity does `paradigm` start to fail?" A
-**severity sweep** answers that directly: it holds every family but one fixed and steps the swept
-family through a list of explicit levels (several seeds per level, for a mean ± SE at each point),
-producing a per-family dose-response curve. It can also combine several families at once into a
-**realistic profile** (e.g. "moderate rotation + a couple of small holes + light noise, together") to
-see where `paradigm` stays accurate across combined, correlated defects rather than one isolated
-perturbation at a time — this is what feeds the viewer's operating-envelope cluster view.
+**severity sweep** answers that directly: it tests one family at a time across a range you set, with
+every other family switched off, so any accuracy drop is attributable to that one family alone.
 
-**From the browser**: open the Generate form and set **Run type** to "Severity sweep." This swaps the
-random-in-range perturbation rows for one row per sweepable family — toggle it on, give a comma-
-separated list of severity levels and a seed count per level, and (for the mesh-hole/mesh-duplicate-
-faces families, which have two sweepable axes sharing one perturbation) a fixed value for the
-companion field that isn't being swept. Below that, **+ Add profile** builds a realistic profile: name
-it, pick a seed count, and add ≥2 families each with its own fixed severity value — the operating-
-envelope view has nothing to show without at least one profile, but a sweep with families and no
-profiles still produces full severity-curve panels. `isotropic_scale` isn't sweepable in either mode —
-`paradigm` has no scale-recovery mechanism, so there's no ground truth to score it against.
+**From the browser**: open the Generate form and set **Run type** to "Severity sweep." Two settings
+apply to every family you enable, not per family — **Resolution** (how many severities to test, evenly
+spaced across each enabled family's range) and **Replicates** (how many independently-generated
+specimens to test at each severity, so the reported result is an average rather than one lucky or
+unlucky sample) — plus a **Pass threshold** (%, default 90): the minimum fraction of the output grid
+that must be within tolerance of ground truth for a case to count as a pass, which drives the severity
+curves' dashed acceptance line and where they mark the algorithm as having crossed it. Below that,
+each of the 8 sweepable families gets one row: toggle it on, set **Min** and **Max** for its range —
+that's the whole per-family surface, no per-family replicate count, no discrete list of values to type,
+no fixed-companion fields (the mesh-hole/mesh-duplicate-faces families each have two sweepable axes —
+count and length — sharing one perturbation; whichever one you're not sweeping is held at a sane
+built-in constant automatically). A live estimate under the family rows shows roughly how many cases
+your current settings will run, so a too-wide range or too-high Resolution/Replicates is visible before
+you submit, not discovered by waiting. `isotropic_scale` isn't sweepable — `paradigm` has no
+scale-recovery mechanism, so there's no ground truth to score it against.
+
+Combined-defect testing (several families varied together in one specimen — "realistic profiles" in
+`sweep_config.py`) isn't exposed in the browser form; it's still available by hand-writing a
+`SweepConfig` YAML with a `profiles` list and running it via the CLI below. A browser-built sweep
+always submits `profiles: []`, so the viewer's operating-envelope panel (which only plots profile data)
+shows its empty state — the severity-curve panels, which are what a per-family range sweep produces,
+are unaffected by this.
 
 **From the CLI**: `parable sweep --config <path/to/sweep.yaml>`, reading a `SweepConfig` YAML file
-directly (see `sweep_config.py` for the full schema) — the only way to hand-author and version-control
-a specific sweep definition, since the browser form doesn't save/load its own state as a file.
+directly (see `sweep_config.py` for the full schema, including `profiles`, explicit per-level `levels`
+lists, and per-family `fixed_params` — the full generality the browser form deliberately doesn't
+expose). This is the only way to hand-author and version-control a specific sweep definition, since the
+browser form doesn't save/load its own state as a file.
 
-**What appears once a sweep finishes**: open it in the viewer like any other run. Two panels appear on
-the Run Overview that a plain run's `aggregate.json` doesn't have (`is_sweep: false` there, so they
-stay hidden):
-- **Severity-curve panel** — one chart per swept family: mean ± SE of that family's metric
-  (`axis_error_degrees`/`origin_error_mm` for pose families, `dr_accuracy_pct` for every non-invertible
-  family) against severity, with a dashed acceptance threshold and a marked crossing point.
-- **Operating-envelope panel** — a scatter (pairwise, or parallel-coordinates for a profile combining
-  3+ families) of each realistic profile's cases in severity space, colored by `dr_accuracy_pct`, with
-  a live threshold slider. Populated only if the sweep has ≥1 profile.
+**What appears once a sweep finishes**: open it in the viewer like any other run. A **severity-curve
+panel** appears on the Run Overview for every swept family — mean ± SE of that family's metric
+(`axis_error_degrees`/`origin_error_mm` for rotation/translation, `dr_accuracy_pct` — scored against
+your submitted Pass threshold — for every other family) against severity, with a dashed acceptance line
+and a marked crossing point: the answer to "at what severity does this start to fail." This panel (and
+the underlying `aggregate.json`, `is_sweep: false` for a plain run) doesn't appear for plain runs at all.
 
 **Cost**: a sweep always uses `paradigm`'s deterministic `"handrolled"` SDF backend (the UI sets this
 automatically when you switch to sweep mode; the CLI's `SweepConfig.paradigm` defaults to it too) —
 trustworthy per-severity numbers matter more here than raw speed, unlike a plain run's fast `"pysdf"`
-default, so a sweep isn't directly time-comparable case-for-case with a same-sized plain run. With the
-grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s "Architecture: grid-free evaluation"), a
-"modest" sweep — 2 families × 4 levels × 5 seeds + 2 profiles × 5 seeds, 100 `paradigm` invocations —
-runs in roughly **~11-13 minutes**, down from ~82 minutes before that optimization. Both the local
-devserver and the hosted service run every generation (plain or sweep) through one shared, single-
-worker queue, so a sweep occupies that worker for its full duration — a queued sweep will hold up
-anyone else's plain run behind it until it finishes.
+default, so a sweep isn't directly time-comparable case-for-case with a same-sized plain run. Total case
+count for a sweep is `(enabled families) × Resolution × Replicates` — the Generate form's live estimate
+computes this for you. With the grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s
+"Architecture: grid-free evaluation", ~6.3-7.6s/invocation), the default 5×3 settings across all 8
+families is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller sweeps (fewer families enabled,
+or a lower Resolution/Replicates) scale down proportionally. Both the local devserver and the hosted
+service run every generation (plain or sweep) through one shared, single-worker queue, so a sweep
+occupies that worker for its full duration — a queued sweep will hold up anyone else's plain run behind
+it until it finishes.
 
 ## Hosted deployment (generate/review from `paralia.io/apps/parable`)
 
