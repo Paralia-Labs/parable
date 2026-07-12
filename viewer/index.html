@@ -196,10 +196,6 @@
   .severity-chart-svg { width: 100%; height: 140px; display: block; }
   .envelope-threshold-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; }
   .envelope-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
-  .envelope-profile-block { margin-bottom: 22px; }
-  .envelope-profile-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .envelope-profile-heading .rail-heading { margin: 0; }
-  .envelope-scatter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
   .envelope-scatter-svg { width: 100%; height: 240px; display: block; cursor: pointer; }
   .envelope-legend { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
   .envelope-legend .swatch { width: 60px; height: 8px; border-radius: 4px; }
@@ -588,9 +584,14 @@
         <div class="severity-grid" id="severity-charts"></div>
       </div>
       <div id="envelope-panel" hidden>
-        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Operating envelope — combined-defect profiles</h3>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Operating envelope</h3>
         <div class="rail-note" style="margin-bottom:8px;">
-          Each point is one case run under a combined "realistic profile" of defects. Color = accuracy relative to synthetic ground truth (<code>dr_accuracy_pct</code>); the ring marks cases at or above the accuracy threshold below.
+          One line per case in this run, plotted across every perturbation that varies here — the
+          birds-eye picture of which generated cases stayed accurate and which didn't. Color fades
+          from red (unacceptable) through yellow (at the threshold below) to green (accurate) —
+          <code>dr_accuracy_pct</code> relative to synthetic ground truth. Which specific perturbation
+          or value caused a failure is easier to see in the severity-curve panel above or a case's own
+          detail view — this chart is for the overall picture, not the diagnosis.
         </div>
         <div class="envelope-threshold-row">
           <label for="envelope-threshold-slider">Accuracy threshold</label>
@@ -1012,9 +1013,8 @@ class RunTab {
 
     this.allRows = [];
     this.runMeta = { paradigm_mode: null };
-    this.aggregate = null; // aggregate.json -- null (not a sweep) or {is_sweep:true, perturbations, profiles, thresholds}
+    this.aggregate = null; // aggregate.json -- populated for any run once it exists; {is_sweep, perturbations, cases, thresholds}
     this.envelopeThreshold = null; // set from aggregate.thresholds.dr_accuracy_pct on first load
-    this.envelopeParallelCoords = new Set(); // profile names currently toggled to parallel-coords view
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
       scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
@@ -1066,7 +1066,12 @@ async function loadRunData(tab) {
       backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "aggregate.json"), null),
     ]);
     tab.runMeta = metaJson;
-    tab.aggregate = (aggregateJson && aggregateJson.is_sweep) ? aggregateJson : null;
+    // aggregate.json now exists for every run (plain or sweep) -- write_aggregate
+    // is unconditional -- so this is kept whenever the fetch succeeded, not
+    // just for sweeps. is_sweep still separately gates the severity-curve
+    // panel; the operating-envelope panel is gated on whether `cases` has
+    // any entries, independent of run type.
+    tab.aggregate = aggregateJson || null;
     if (tab.aggregate && tab.envelopeThreshold === null) {
       tab.envelopeThreshold = tab.aggregate.thresholds.dr_accuracy_pct;
     }
@@ -1456,39 +1461,20 @@ function renderOverview(tab) {
   const severityPanel = document.getElementById("severity-panel");
   const envelopePanel = document.getElementById("envelope-panel");
   const isSweep = !!(tab.aggregate && tab.aggregate.is_sweep);
+  const hasCases = !!(tab.aggregate && tab.aggregate.cases && tab.aggregate.cases.length);
   severityPanel.hidden = !isSweep;
-  envelopePanel.hidden = !isSweep;
-  if (isSweep) {
-    renderSeverityPanel(tab);
-    renderEnvelopePanel(tab);
-  }
+  envelopePanel.hidden = !hasCases;
+  if (isSweep) renderSeverityPanel(tab);
+  if (hasCases) renderEnvelopePanel(tab);
 }
 
 /* ==========================================================================
-   Color scales — sequential (dr_accuracy_pct, one-sided 0-100%) and
-   diverging (dr, a signed liner-fit deviation) — deliberately different
-   scales for deliberately different quantities, see parable/CLAUDE.md's
-   "Validation metrics -- design".
+   Color scales — threshold-centered gradient (dr_accuracy_pct, one-sided
+   0-100%) and diverging (dr, a signed liner-fit deviation) — deliberately
+   different scales for deliberately different quantities, see
+   parable/CLAUDE.md's "Validation metrics -- design".
    ========================================================================== */
 
-// Low accuracy -> red, mid -> pale, high (>=~ typical threshold) -> green.
-function sequentialAccuracyColor(pct) {
-  const t = Math.max(0, Math.min(1, pct / 100));
-  const stops = [
-    [0.00, [176, 58, 46]],   // #b03a2e
-    [0.50, [224, 161, 62]],  // #e0a13e
-    [0.75, [232, 226, 200]], // #e8e2c8
-    [1.00, [46, 125, 79]],   // #2e7d4f
-  ];
-  for (let i = 1; i < stops.length; i++) {
-    const [t0, c0] = stops[i - 1], [t1, c1] = stops[i];
-    if (t <= t1) {
-      const f = (t1 === t0) ? 0 : (t - t0) / (t1 - t0);
-      return c0.map((c, i2) => Math.round(c + (c1[i2] - c) * f));
-    }
-  }
-  return stops[stops.length - 1][1];
-}
 function rgbCss([r, g, b]) { return `rgb(${r},${g},${b})`; }
 
 // dR is a signed deviation -- blue (negative) through neutral (0) to red
@@ -1500,6 +1486,25 @@ function divergingDrColor(v, absMax) {
   const target = t < 0 ? BLUE : RED;
   const f = Math.abs(t);
   return NEUTRAL.map((c, i) => Math.round(c + (target[i] - c) * f));
+}
+
+// Continuous gradient centered on the pass/fail threshold, for the operating-
+// envelope chart: red at 0% -> yellow AT the threshold -> green at 100%, two
+// linear segments. Distance from the one threshold number is what the color
+// encodes -- "close to acceptable" reads as visually close to "acceptable,"
+// not a hard cliff the way a binary ring did.
+function thresholdGradientColor(value, threshold) {
+  const RED = [190, 74, 58], YELLOW = [224, 189, 62], GREEN = [46, 125, 79];
+  if (!(threshold > 0 && threshold < 100)) {
+    const t = Math.max(0, Math.min(1, value / 100));
+    return RED.map((c, i) => Math.round(c + (GREEN[i] - c) * t));
+  }
+  if (value >= threshold) {
+    const t = Math.max(0, Math.min(1, (value - threshold) / (100 - threshold)));
+    return YELLOW.map((c, i) => Math.round(c + (GREEN[i] - c) * t));
+  }
+  const t = Math.max(0, Math.min(1, value / threshold));
+  return RED.map((c, i) => Math.round(c + (YELLOW[i] - c) * t));
 }
 
 /* ==========================================================================
@@ -1593,20 +1598,35 @@ function renderSeverityPanel(tab) {
 }
 
 /* ==========================================================================
-   Operating-envelope cluster view (Run Overview, sweep runs only) — one
-   group per "realistic profile", pairwise-scatter small multiples by
-   default (parallel-coordinates as an opt-in toggle for 3+ varying
-   perturbations, where pairwise panels alone can hide combination-specific
-   failures).
+   Operating-envelope chart (Run Overview, any run with scored cases) — a
+   single parallel-coordinates view, one line per case, one axis per
+   perturbation that actually varies in this run. This is the birds-eye,
+   holistic picture: which generated cases (fully-randomized combined-defect
+   runs, or individual marginal-sweep cases -- both are just cases) stayed
+   within the accuracy threshold and which didn't. Which specific
+   perturbation/value caused a given failure is a job for other UI layers
+   (the severity-curve panel, case detail) -- not this chart.
    ========================================================================== */
+
+// Only axes with real variance across this run's cases -- a perturbation
+// that never moved (disabled, or not part of this run) is a flat line at 0
+// on every case and carries no information, just clutter. Falls back to
+// every perturbation if somehow none vary (e.g. a single-case run).
+function envelopeAxisKeys(cases) {
+  const allKeys = SWEEP_PERTURBATIONS.map(p => p.key);
+  const varying = allKeys.filter(key => {
+    const vals = cases.map(c => c.severities[key]);
+    return Math.min(...vals) !== Math.max(...vals);
+  });
+  return varying.length ? varying : allKeys;
+}
 
 function renderEnvelopePanel(tab) {
   const container = document.getElementById("envelope-profiles");
   container.innerHTML = "";
-  const profiles = tab.aggregate.profiles || {};
-  const names = Object.keys(profiles);
-  if (!names.length) {
-    container.innerHTML = `<div class="empty-note">No combined-profile data in this run.</div>`;
+  const cases = (tab.aggregate.cases || []).filter(c => c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined);
+  if (!cases.length) {
+    container.innerHTML = `<div class="empty-note">No cases with an accuracy score to plot yet.</div>`;
     return;
   }
 
@@ -1615,122 +1635,30 @@ function renderEnvelopePanel(tab) {
   slider.value = tab.envelopeThreshold;
   valueLabel.textContent = `${tab.envelopeThreshold}%`;
 
-  for (const name of names) {
-    const cases = (profiles[name].cases || []).filter(c => c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined);
-    const block = document.createElement("div");
-    block.className = "envelope-profile-block";
-    const perturbations = cases.length ? Object.keys(cases[0].severities) : [];
+  const axisKeys = envelopeAxisKeys(cases);
+  container.appendChild(renderParallelCoordinates(tab, cases, axisKeys));
 
-    const heading = document.createElement("div");
-    heading.className = "envelope-profile-heading";
-    heading.innerHTML = `<div class="rail-heading">${name}</div>`;
-    if (perturbations.length >= 3) {
-      const toggle = document.createElement("chip-toggle");
-      toggle.dataset.key = "parallel-coords";
-      toggle.textContent = "parallel coordinates";
-      if (tab.envelopeParallelCoords.has(name)) toggle.setAttribute("data-on", "");
-      toggle.addEventListener("chip-toggle", e => {
-        if (e.detail.on) tab.envelopeParallelCoords.add(name); else tab.envelopeParallelCoords.delete(name);
-        renderEnvelopePanel(tab);
-      });
-      heading.appendChild(toggle);
-    }
-    block.appendChild(heading);
-
-    if (!cases.length) {
-      block.innerHTML += `<div class="empty-note">No scored cases yet for this profile.</div>`;
-      container.appendChild(block);
-      continue;
-    }
-
-    if (perturbations.length >= 3 && tab.envelopeParallelCoords.has(name)) {
-      block.appendChild(renderParallelCoordinates(tab, cases, perturbations));
-    } else {
-      block.appendChild(renderPairwiseScatters(tab, cases, perturbations));
-    }
-
-    const legend = document.createElement("div");
-    legend.className = "envelope-legend";
-    legend.innerHTML = `
-      <span>accuracy:</span>
-      <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(sequentialAccuracyColor(0))}, ${rgbCss(sequentialAccuracyColor(50))}, ${rgbCss(sequentialAccuracyColor(100))});"></span>
-      <span>low → high</span>
-      <span style="margin-left:10px;">ring = at/above threshold</span>
-    `;
-    block.appendChild(legend);
-    container.appendChild(block);
-  }
+  const legend = document.createElement("div");
+  legend.className = "envelope-legend";
+  legend.innerHTML = `
+    <span>accuracy:</span>
+    <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(thresholdGradientColor(0, tab.envelopeThreshold))}, ${rgbCss(thresholdGradientColor(tab.envelopeThreshold, tab.envelopeThreshold))}, ${rgbCss(thresholdGradientColor(100, tab.envelopeThreshold))});"></span>
+    <span>unacceptable → threshold → acceptable</span>
+  `;
+  container.appendChild(legend);
 
   slider.oninput = () => {
     tab.envelopeThreshold = parseFloat(slider.value);
     valueLabel.textContent = `${tab.envelopeThreshold}%`;
-    // Cheap restyle only -- rings on scatter dots, dash pattern on parallel-
-    // coordinate lines -- not a full chart rebuild.
+    // Cheap restyle only -- recolor each case's line via the same threshold-
+    // centered gradient at the new value, not a full chart rebuild. (The
+    // legend swatch doesn't need updating: thresholdGradientColor(0,
+    // threshold)/(threshold,threshold)/(100,threshold) are pure red/yellow/
+    // green for any threshold value, by construction.)
     for (const el of container.querySelectorAll("[data-accuracy]")) {
-      const acc = parseFloat(el.dataset.accuracy);
-      const above = acc >= tab.envelopeThreshold;
-      if (el.tagName === "circle") {
-        el.setAttribute("stroke", above ? "var(--color-text)" : "none");
-        el.setAttribute("stroke-width", above ? 2 : 0);
-      } else {
-        el.setAttribute("stroke-dasharray", above ? "none" : "3,2");
-      }
+      el.setAttribute("stroke", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.envelopeThreshold)));
     }
   };
-}
-
-function pairKey(a, b) { return `${a}::${b}`; }
-
-function renderPairwiseScatters(tab, cases, perturbations) {
-  const wrap = document.createElement("div");
-  wrap.className = "envelope-scatter-grid";
-  const pairs = [];
-  if (perturbations.length === 1) pairs.push([perturbations[0], perturbations[0]]);
-  for (let i = 0; i < perturbations.length; i++) {
-    for (let j = i + 1; j < perturbations.length; j++) pairs.push([perturbations[i], perturbations[j]]);
-  }
-  const tooltip = document.getElementById("chart-tooltip");
-
-  for (const [fx, fy] of pairs) {
-    const card = document.createElement("div");
-    card.className = "cs-card";
-    const title = document.createElement("div");
-    title.className = "severity-chart-title";
-    title.textContent = fy === fx ? fx : `${fx} × ${fy}`;
-    card.appendChild(title);
-
-    const W = 280, H = 240, PAD = 32;
-    const svg = svgEl("svg", { class: "envelope-scatter-svg", viewBox: `0 0 ${W} ${H}` });
-    const xs = cases.map(c => c.severities[fx]);
-    const ys = fy === fx ? cases.map(() => 0) : cases.map(c => c.severities[fy]);
-    const xMin = Math.min(...xs), xMax = Math.max(...xs);
-    const yMin = Math.min(...ys), yMax = Math.max(...ys);
-    const sx = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
-    const sy = v => H - PAD - (yMax > yMin ? (v - yMin) / (yMax - yMin) : 0.5) * (H - 2 * PAD);
-
-    cases.forEach((c, i) => {
-      const dot = svgEl("circle", {
-        cx: sx(xs[i]), cy: sy(ys[i]), r: 6,
-        fill: rgbCss(sequentialAccuracyColor(c.dr_accuracy_pct)),
-        stroke: c.dr_accuracy_pct >= tab.envelopeThreshold ? "var(--color-text)" : "none",
-        "stroke-width": c.dr_accuracy_pct >= tab.envelopeThreshold ? 2 : 0,
-      });
-      dot.dataset.accuracy = c.dr_accuracy_pct;
-      dot.addEventListener("mousemove", e => {
-        tooltip.style.display = "block";
-        tooltip.style.left = `${e.clientX + 12}px`;
-        tooltip.style.top = `${e.clientY + 12}px`;
-        tooltip.textContent = `${c.case_id}: ${fmt(c.dr_accuracy_pct, 1)}% accurate`;
-      });
-      dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
-      dot.addEventListener("click", () => navigateTo(tab.runId, "detail", c.case_id));
-      svg.appendChild(dot);
-    });
-
-    card.appendChild(svg);
-    wrap.appendChild(card);
-  }
-  return wrap;
 }
 
 function renderParallelCoordinates(tab, cases, perturbations) {
@@ -1759,10 +1687,9 @@ function renderParallelCoordinates(tab, cases, perturbations) {
   const tooltip = document.getElementById("chart-tooltip");
   for (const c of cases) {
     const points = perturbations.map((p, i) => `${axisX(i)},${normY(i, c.severities[p])}`).join(" ");
-    const color = rgbCss(sequentialAccuracyColor(c.dr_accuracy_pct));
+    const color = rgbCss(thresholdGradientColor(c.dr_accuracy_pct, tab.envelopeThreshold));
     const line = svgEl("polyline", {
       points, fill: "none", stroke: color, "stroke-width": 1.5, opacity: 0.85,
-      "stroke-dasharray": c.dr_accuracy_pct >= tab.envelopeThreshold ? "none" : "3,2",
     });
     line.dataset.accuracy = c.dr_accuracy_pct;
     line.addEventListener("mousemove", e => {
@@ -2241,7 +2168,7 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
 // down to the same effective noise and the top of the curve would flatten
 // out meaninglessly. clip_mm has to scale with the intended sigma range.
 const SWEEP_PERTURBATIONS = [
-  { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 60, fixedDefault: {} },
+  { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 360, fixedDefault: {} },
   { key: "translation", label: "Translation", unit: "mm", defaultMin: 0, defaultMax: 150, fixedDefault: {} },
   { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultMin: 0, defaultMax: 0.8, fixedDefault: {} },
   { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },

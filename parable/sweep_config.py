@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -47,29 +47,6 @@ class SeveritySweep(BaseModel):
         return self
 
 
-class ProfilePerturbationSpec(BaseModel):
-    severity_value: float
-    params: dict[str, float | int] = Field(default_factory=dict)
-
-
-class RealisticProfile(BaseModel):
-    name: str
-    seeds: int = 10
-    perturbations: dict[str, ProfilePerturbationSpec]
-
-    @model_validator(mode="after")
-    def _check(self):
-        if len(self.perturbations) < 2:
-            raise ValueError(
-                "a realistic profile should combine >=2 perturbations "
-                "(a single-perturbation profile is just a marginal-sweep level)"
-            )
-        for perturbation in self.perturbations:
-            if perturbation not in PERTURBATION_FIELD_MAP:
-                raise ValueError(f"unknown perturbation {perturbation!r}")
-        return self
-
-
 class SweepConfig(BaseModel):
     run_id: str = "sweep_run"
     output_root: Path = Path("runs")
@@ -85,7 +62,6 @@ class SweepConfig(BaseModel):
     paradigm: ParadigmConfig = Field(default_factory=lambda: ParadigmConfig(sdf_backend="handrolled"))
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     perturbations: dict[str, SeveritySweep] = Field(default_factory=dict)
-    profiles: list[RealisticProfile] = Field(default_factory=list)
     # The pass/fail cutoff for dr_accuracy_pct (% of the output grid within
     # tolerance of ground truth) used by write_aggregate's threshold_crossing
     # computation for every non-invertible defect perturbation.
@@ -109,9 +85,7 @@ class SweepConfig(BaseModel):
 class SweepCase:
     case_id: str
     seed_index: int
-    sweep_perturbation: str      # "" for a profile case
-    sweep_profile_name: str      # "" for a marginal case
-    severities: dict[str, float] = dc_field(default_factory=dict)
+    sweep_perturbation: str      # which perturbation this case's severity varies
     run_config: RunConfig = None  # only .shape/.perturbations/.paradigm consumed by _run_one_case
 
 
@@ -146,35 +120,9 @@ def _leaf_config_with_level(sweep: SweepConfig, perturbation: str, level: float,
     return PerturbationConfig(**disabled_kwargs)
 
 
-def _leaf_config_for_profile(profile: RealisticProfile) -> PerturbationConfig:
-    """Builds the PerturbationConfig for a realistic-profile case: every
-    perturbation in profile.perturbations enabled at its severity_value,
-    everything else disabled."""
-    base_perturbations = PerturbationConfig()
-    disabled_kwargs = {
-        attr: getattr(base_perturbations, attr).model_copy(update={"enabled": False})
-        for attr in {a for a, _, _ in PERTURBATION_FIELD_MAP.values()}
-    }
-    for perturbation, spec in profile.perturbations.items():
-        leaf_attr, min_field, max_field = PERTURBATION_FIELD_MAP[perturbation]
-        update = dict(spec.params)
-        update["enabled"] = True
-        if min_field is None:
-            update[max_field] = spec.severity_value
-        else:
-            update[min_field] = spec.severity_value
-            update[max_field] = spec.severity_value
-        # Two perturbations sharing one leaf (mesh_hole_count +
-        # mesh_hole_length, e.g.) compose onto the same leaf rather than
-        # overwriting it.
-        current = disabled_kwargs[leaf_attr]
-        disabled_kwargs[leaf_attr] = current.model_copy(update=update)
-    return PerturbationConfig(**disabled_kwargs)
-
-
 def _seeds_for_slot(base_seed: int, seed_index: int) -> dict[str, int]:
     """One deterministic 7-tuple of stage seeds per sweep "slot" seed_index,
-    independent of perturbation/level/profile -- SeedSequence([base_seed,
+    independent of perturbation/level -- SeedSequence([base_seed,
     seed_index]) rather than a single continuing master_rng, so adding a new
     perturbation later doesn't reshuffle every subsequent case's seeds.
 
@@ -197,13 +145,14 @@ def _seeds_for_slot(base_seed: int, seed_index: int) -> dict[str, int]:
 
 
 def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
-    """Expands a SweepConfig into the full ordered list of cases: marginal
-    sweeps (one perturbation varied at a time, every level x seed
-    combination), then realistic-profile cases (multiple perturbations
-    varied together). Sequential case_ids continue the existing case_NNNNNN
-    scheme -- no new directory layout; tagging lives in
-    SweepCase.sweep_perturbation/sweep_profile_name/severities, surfaced as
-    manifest columns by run_sweep.
+    """Expands a SweepConfig into the full ordered list of marginal-sweep
+    cases: one perturbation varied at a time, every level x seed combination.
+    Sequential case_ids continue the existing case_NNNNNN scheme -- no new
+    directory layout; tagging lives in SweepCase.sweep_perturbation, surfaced
+    as a manifest column by run_sweep. Each case's own recorded severities
+    (rotation_degrees, translation_mm, etc.) are read back from its manifest
+    row directly by evaluation/aggregate.py -- there's no separate severities
+    side-channel to keep in sync.
     """
     cases: list[SweepCase] = []
     seed_index = 0
@@ -222,27 +171,9 @@ def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
                 )
                 cases.append(SweepCase(
                     case_id=f"case_{case_num:06d}", seed_index=seed_index,
-                    sweep_perturbation=perturbation, sweep_profile_name="",
-                    severities={perturbation: level}, run_config=run_cfg,
+                    sweep_perturbation=perturbation, run_config=run_cfg,
                 ))
                 seed_index += 1
                 case_num += 1
-
-    for profile in sweep.profiles:
-        perturbations = _leaf_config_for_profile(profile)
-        for _ in range(profile.seeds):
-            run_cfg = RunConfig(
-                run_id=sweep.run_id, output_root=sweep.output_root, base_seed=sweep.base_seed,
-                shape=sweep.shape, perturbations=perturbations, paradigm=sweep.paradigm,
-                evaluation=sweep.evaluation,
-            )
-            severities = {perturbation: spec.severity_value for perturbation, spec in profile.perturbations.items()}
-            cases.append(SweepCase(
-                case_id=f"case_{case_num:06d}", seed_index=seed_index,
-                sweep_perturbation="", sweep_profile_name=profile.name,
-                severities=severities, run_config=run_cfg,
-            ))
-            seed_index += 1
-            case_num += 1
 
     return cases

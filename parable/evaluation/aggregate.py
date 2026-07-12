@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import csv
 import json
 import math
@@ -41,6 +42,23 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
     "dr_accuracy_pct": 90.0,
 }
 
+# manifest.csv column -> the PERTURBATION_FIELD_MAP key it feeds. Every case
+# (plain run or sweep, marginal or not) already has these columns written by
+# the shared _run_one_case -- this is the single, authoritative source for
+# "where does this case sit in perturbation-severity space," replacing the
+# old sweep-only sweep_severity_json side-channel (which only recorded
+# whichever one perturbation a marginal-sweep case swept, and didn't exist
+# at all for a plain run).
+_SCALAR_SEVERITY_COLUMNS: dict[str, str] = {
+    "rotation_degrees": "rotation",
+    "decimation_reduction": "mesh_decimation",
+    "mesh_hole_count": "mesh_hole_count",
+    "mesh_hole_max_length_mm": "mesh_hole_length",
+    "mesh_duplicate_faces_count": "mesh_duplicate_faces_count",
+    "mesh_duplicate_faces_max_length_mm": "mesh_duplicate_faces_length",
+    "noise_sigma_mm": "gaussian_surface_noise",
+}
+
 
 def load_case_metrics(run_dir: Path, case_id: str) -> dict | None:
     path = run_dir / "cases" / case_id / "metrics.json"
@@ -50,12 +68,40 @@ def load_case_metrics(run_dir: Path, case_id: str) -> dict | None:
         return json.load(f)
 
 
-def load_sweep_manifest(run_dir: Path) -> list[dict]:
-    """Reads manifest.csv and coerces numeric-looking columns back to
-    float/bool, parsing sweep_severity_json back into a dict. Rows from a
-    non-sweep run (sweep_perturbation/sweep_profile_name absent or empty)
-    are still returned as-is -- callers filter by perturbation/profile as
-    needed."""
+def _case_severities(row: dict) -> dict[str, float]:
+    """Builds a full PERTURBATION_FIELD_MAP-keyed severities dict for one
+    manifest row, straight from its own recorded per-perturbation columns --
+    works identically for a plain run's case or a sweep's, and for a case
+    where every perturbation varied together or just one did. A perturbation
+    that was disabled for this case still gets an entry (0.0 / its
+    unperturbed value), same as one that was enabled -- there's no "missing"
+    axis, which is what lets the operating-envelope chart plot any case on
+    the same fixed set of axes.
+
+    translation is stored as a [x,y,z] list (pose.py's t.tolist()); its
+    severity is the vector magnitude, matching the viewer's own
+    translation_mm_magnitude = Math.hypot(...) computation so both sides
+    agree on what "translation severity" means.
+    """
+    severities: dict[str, float] = {}
+    for column, key in _SCALAR_SEVERITY_COLUMNS.items():
+        val = row.get(column)
+        severities[key] = float(val) if val not in (None, "") else 0.0
+    raw_translation = row.get("translation_mm")
+    if raw_translation not in (None, ""):
+        vec = ast.literal_eval(raw_translation) if isinstance(raw_translation, str) else raw_translation
+        severities["translation"] = math.sqrt(sum(v * v for v in vec))
+    else:
+        severities["translation"] = 0.0
+    return severities
+
+
+def load_run_manifest(run_dir: Path) -> list[dict]:
+    """Reads manifest.csv, coerces numeric-looking columns back to
+    float/bool, and attaches each row's full severities dict (see
+    _case_severities). Works for any run -- a plain RunConfig run's rows
+    have no sweep_perturbation value (empty string), a sweep's do; both get
+    the same severities treatment."""
     path = run_dir / "manifest.csv"
     if not path.exists():
         return []
@@ -63,8 +109,7 @@ def load_sweep_manifest(run_dir: Path) -> list[dict]:
     with path.open("r", newline="", encoding="utf-8") as f:
         for raw in csv.DictReader(f):
             row: dict[str, Any] = dict(raw)
-            severities_json = row.get("sweep_severity_json") or ""
-            row["severities"] = json.loads(severities_json) if severities_json else {}
+            row["severities"] = _case_severities(row)
             for key in ("success", "cap_detected", "repeat_bitwise_identical"):
                 if row.get(key) in ("True", "False"):
                     row[key] = row[key] == "True"
@@ -168,13 +213,14 @@ def detect_threshold_crossing(levels: list[dict], threshold: float, direction: s
     return None
 
 
-def build_profile_table(rows: list[dict]) -> dict[str, dict]:
-    profiles: dict[str, list[dict]] = {}
-    for row in rows:
-        name = row.get("sweep_profile_name")
-        if not name:
-            continue
-        profiles.setdefault(name, []).append({
+def build_cases(rows: list[dict]) -> list[dict]:
+    """Flat list of every case with a real dr_accuracy_pct -- the operating-
+    envelope chart's data source. Not grouped or filtered by run type: a
+    plain run's fully-randomized-every-perturbation case and a marginal
+    sweep's single-perturbation case are both just cases, each a point in
+    the same fixed 8-axis severity space (see _case_severities)."""
+    return [
+        {
             "case_id": row["case_id"],
             "severities": row["severities"],
             "dr_accuracy_pct": row.get("dr_accuracy_pct"),
@@ -182,53 +228,51 @@ def build_profile_table(rows: list[dict]) -> dict[str, dict]:
             "success": row.get("success"),
             "cap_detected": row.get("cap_detected"),
             "failure_stage": row.get("failure_stage") or None,
-        })
-    return {name: {"cases": cases} for name, cases in profiles.items()}
+        }
+        for row in rows
+        if row.get("dr_accuracy_pct") is not None
+    ]
 
 
 def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -> dict:
     thresholds = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     run_meta_path = run_dir / "run_meta.json"
     run_meta = json.loads(run_meta_path.read_text(encoding="utf-8")) if run_meta_path.exists() else {}
+    is_sweep = bool(run_meta.get("is_sweep"))
 
-    if not run_meta.get("is_sweep"):
-        return {"run_id": run_meta.get("run_id", run_dir.name), "is_sweep": False}
+    rows = load_run_manifest(run_dir)
 
-    rows = load_sweep_manifest(run_dir)
     perturbations_out = {}
-    for perturbation in run_meta.get("sweep_perturbations", []):
-        metric = PERTURBATION_METRIC.get(perturbation)
-        if metric is None:
-            continue
-        direction = METRIC_WORSE_DIRECTION[metric]
-        threshold = thresholds[metric]
-        levels = compute_level_stats(rows, perturbation, metric, threshold, direction)
-        perturbations_out[perturbation] = {
-            "metric": metric, "unit": METRIC_UNIT[metric], "worse_direction": direction,
-            "levels": levels,
-            "threshold_crossing_severity": detect_threshold_crossing(levels, threshold, direction),
-            "threshold_crossing_basis": "mean",
-        }
-
-    profiles_out = build_profile_table(rows)
-    marginal_n = sum(1 for r in rows if r.get("sweep_perturbation"))
-    profile_n = sum(1 for r in rows if r.get("sweep_profile_name"))
+    if is_sweep:
+        for perturbation in run_meta.get("sweep_perturbations", []):
+            metric = PERTURBATION_METRIC.get(perturbation)
+            if metric is None:
+                continue
+            direction = METRIC_WORSE_DIRECTION[metric]
+            threshold = thresholds[metric]
+            levels = compute_level_stats(rows, perturbation, metric, threshold, direction)
+            perturbations_out[perturbation] = {
+                "metric": metric, "unit": METRIC_UNIT[metric], "worse_direction": direction,
+                "levels": levels,
+                "threshold_crossing_severity": detect_threshold_crossing(levels, threshold, direction),
+                "threshold_crossing_basis": "mean",
+            }
 
     return {
         "run_id": run_meta.get("run_id", run_dir.name),
-        "is_sweep": True,
+        "is_sweep": is_sweep,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "thresholds": thresholds,
         "perturbations": perturbations_out,
-        "profiles": profiles_out,
-        "case_count": {"marginal": marginal_n, "profile": profile_n, "total": len(rows)},
+        "cases": build_cases(rows),
     }
 
 
 def write_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -> Path:
-    """Writes runs/<run_id>/aggregate.json. Safe to call unconditionally --
-    a no-op {"is_sweep": false} document for a plain (non-sweep) RunConfig
-    run, so callers don't need to check run_meta.json first."""
+    """Writes runs/<run_id>/aggregate.json for any run -- plain or sweep.
+    Safe to call unconditionally, including before any cases exist yet or
+    when none have a scored dr_accuracy_pct (e.g. mode="stub"): `cases`
+    and, for a non-sweep run, `perturbations` just come back empty."""
     aggregate = build_aggregate(run_dir, thresholds)
     out_path = run_dir / "aggregate.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
