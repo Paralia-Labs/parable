@@ -29,8 +29,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from parable.cli import run_config
+from parable.cli import run_config, run_sweep
 from parable.config import RunConfig
+from parable.sweep_config import SweepConfig, expand_sweep
 
 TERMINAL_STATUSES = {"done", "failed", "canceled"}
 
@@ -42,7 +43,7 @@ class RunRegistry:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._stopped_events: dict[str, threading.Event] = {}
-        self._queue: "queue.Queue[RunConfig]" = queue.Queue()
+        self._queue: "queue.Queue[RunConfig | SweepConfig]" = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
@@ -100,8 +101,9 @@ class RunRegistry:
 
     # ── job control ─────────────────────────────────────────────────────
 
-    def enqueue(self, cfg: RunConfig) -> str:
+    def enqueue(self, cfg: RunConfig | SweepConfig) -> str:
         run_id = cfg.run_id
+        total = len(expand_sweep(cfg)) if isinstance(cfg, SweepConfig) else cfg.num_cases
         with self._lock:
             existing = self._jobs.get(run_id)
             if existing is not None and existing["status"] not in TERMINAL_STATUSES:
@@ -109,7 +111,7 @@ class RunRegistry:
             self._jobs[run_id] = {
                 "status": "queued",
                 "completed": 0,
-                "total": cfg.num_cases,
+                "total": total,
                 "current_case": None,
                 "error": None,
                 "paradigm_mode": cfg.paradigm.mode,
@@ -188,7 +190,8 @@ class RunRegistry:
 
             try:
                 try:
-                    run_config(cfg, on_progress=on_progress, should_cancel=cancel_event.is_set)
+                    runner = run_sweep if isinstance(cfg, SweepConfig) else run_config
+                    runner(cfg, on_progress=on_progress, should_cancel=cancel_event.is_set)
                     with self._lock:
                         job = self._jobs.get(run_id)
                         if job is not None:

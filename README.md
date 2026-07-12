@@ -209,6 +209,52 @@ The five-stage perturbation chain runs entirely in memory — each `apply_x_pert
 
 This, plus a matching fix to `paradigm`'s binary STL reader/writer (vectorized numpy I/O instead of a per-triangle Python loop — see `paradigm/CLAUDE.md`), took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally (~8x), with confirmed linear scaling to 50 cases. Full profiling data, the options considered, and why each was (or wasn't) worth doing live in `01_Docs/Design_Rationale/070526_Parable_Performance_Trade_Study_0.0.md` at the `PAR-2026_PARALIA` project root (three levels up from this file, not inside `parable/` or `06_Code/`) — read that before changing perturbation I/O patterns or `mesh_io.py` again.
 
+## Severity sweeps — dose-response curves and the operating envelope
+
+A plain run (above) draws each case's perturbation severities independently at random — good for
+exploratory/stress testing, but it doesn't answer "at what severity does `paradigm` start to fail?" A
+**severity sweep** answers that directly: it holds every family but one fixed and steps the swept
+family through a list of explicit levels (several seeds per level, for a mean ± SE at each point),
+producing a per-family dose-response curve. It can also combine several families at once into a
+**realistic profile** (e.g. "moderate rotation + a couple of small holes + light noise, together") to
+see where `paradigm` stays accurate across combined, correlated defects rather than one isolated
+perturbation at a time — this is what feeds the viewer's operating-envelope cluster view.
+
+**From the browser**: open the Generate form and set **Run type** to "Severity sweep." This swaps the
+random-in-range perturbation rows for one row per sweepable family — toggle it on, give a comma-
+separated list of severity levels and a seed count per level, and (for the mesh-hole/mesh-duplicate-
+faces families, which have two sweepable axes sharing one perturbation) a fixed value for the
+companion field that isn't being swept. Below that, **+ Add profile** builds a realistic profile: name
+it, pick a seed count, and add ≥2 families each with its own fixed severity value — the operating-
+envelope view has nothing to show without at least one profile, but a sweep with families and no
+profiles still produces full severity-curve panels. `isotropic_scale` isn't sweepable in either mode —
+`paradigm` has no scale-recovery mechanism, so there's no ground truth to score it against.
+
+**From the CLI**: `parable sweep --config <path/to/sweep.yaml>`, reading a `SweepConfig` YAML file
+directly (see `sweep_config.py` for the full schema) — the only way to hand-author and version-control
+a specific sweep definition, since the browser form doesn't save/load its own state as a file.
+
+**What appears once a sweep finishes**: open it in the viewer like any other run. Two panels appear on
+the Run Overview that a plain run's `aggregate.json` doesn't have (`is_sweep: false` there, so they
+stay hidden):
+- **Severity-curve panel** — one chart per swept family: mean ± SE of that family's metric
+  (`axis_error_degrees`/`origin_error_mm` for pose families, `dr_accuracy_pct` for every non-invertible
+  family) against severity, with a dashed acceptance threshold and a marked crossing point.
+- **Operating-envelope panel** — a scatter (pairwise, or parallel-coordinates for a profile combining
+  3+ families) of each realistic profile's cases in severity space, colored by `dr_accuracy_pct`, with
+  a live threshold slider. Populated only if the sweep has ≥1 profile.
+
+**Cost**: a sweep always uses `paradigm`'s deterministic `"handrolled"` SDF backend (the UI sets this
+automatically when you switch to sweep mode; the CLI's `SweepConfig.paradigm` defaults to it too) —
+trustworthy per-severity numbers matter more here than raw speed, unlike a plain run's fast `"pysdf"`
+default, so a sweep isn't directly time-comparable case-for-case with a same-sized plain run. With the
+grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s "Architecture: grid-free evaluation"), a
+"modest" sweep — 2 families × 4 levels × 5 seeds + 2 profiles × 5 seeds, 100 `paradigm` invocations —
+runs in roughly **~11-13 minutes**, down from ~82 minutes before that optimization. Both the local
+devserver and the hosted service run every generation (plain or sweep) through one shared, single-
+worker queue, so a sweep occupies that worker for its full duration — a queued sweep will hold up
+anyone else's plain run behind it until it finishes.
+
 ## Hosted deployment (generate/review from `paralia.io/apps/parable`)
 
 The Website's `/apps/parable` embed talks to a parable Railway service exactly the way it already talks to paradigm's — see `parable/parable/io/api.py`'s module docstring for the full reasoning (a separate service, not merged into paradigm's, so a long generation never blocks paradigm's live viewer). All the code for this is in place; standing it up needs a few account-level steps only you can do:

@@ -38,6 +38,7 @@ from fastapi.responses import JSONResponse, Response
 
 from parable.config import RunConfig
 from parable.jobs import RunRegistry
+from parable.sweep_config import SweepConfig
 
 _RUN_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 _DATA_ALLOWED_EXTS = {".csv", ".json", ".stl"}
@@ -125,6 +126,29 @@ async def create_run(request: Request, _: None = Depends(_require_internal)):
     body["output_root"] = str(_registry.output_root)
     try:
         cfg = RunConfig.model_validate(body)
+        run_id = _registry.enqueue(cfg)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"run_id": run_id}
+
+
+@app.post("/sweeps")
+async def create_sweep(request: Request, _: None = Depends(_require_internal)):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = dict(body)
+    body.setdefault("run_id", _make_run_id())
+    if not _RUN_ID_RE.match(body["run_id"]):
+        return JSONResponse(
+            {"error": "run_id must contain only letters, digits, '.', '_', '-'"}, status_code=400
+        )
+    body["output_root"] = str(_registry.output_root)
+    try:
+        cfg = SweepConfig.model_validate(body)
         run_id = _registry.enqueue(cfg)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

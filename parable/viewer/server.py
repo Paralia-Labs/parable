@@ -22,8 +22,10 @@ Serves:
     GET  /api/initial-run    {"run_id": ...} or {"run_id": null} — which run,
                              if any, to open as the first tab on load
     GET  /api/runs           list of all runs (finished-on-disk + in-flight)
-    POST /api/runs           body = generation config -> enqueues a new run,
+    POST /api/runs           body = RunConfig -> enqueues a new plain run,
                              returns {"run_id": ...} immediately (never blocks)
+    POST /api/sweeps         body = SweepConfig -> enqueues a new severity
+                             sweep, same shape/semantics as POST /api/runs
     GET  /api/runs/<id>/status
     POST /api/runs/<id>/cancel
     DELETE /api/runs/<id>
@@ -45,6 +47,7 @@ from pathlib import Path
 
 from parable.config import RunConfig
 from parable.jobs import RunRegistry
+from parable.sweep_config import SweepConfig
 
 _VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 _CONTENT_SYSTEM_DIR = _VIEWER_DIR.parents[2] / "content-system"
@@ -179,6 +182,26 @@ def build_handler(registry: RunRegistry, initial_run_id: str | None, viewer_dir:
                         return
                     body["output_root"] = str(registry.output_root)
                     cfg = RunConfig.model_validate(body)
+                    run_id = registry.enqueue(cfg)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, code=400)
+                    return
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, code=400)
+                    return
+                self._send_json({"run_id": run_id})
+                return
+
+            if path == "/api/sweeps":
+                try:
+                    body = self._read_json_body()
+                    body = dict(body)
+                    body.setdefault("run_id", _make_run_id())
+                    if not _RUN_ID_RE.match(body["run_id"]):
+                        self._send_json({"error": "run_id must contain only letters, digits, '.', '_', '-'"}, code=400)
+                        return
+                    body["output_root"] = str(registry.output_root)
+                    cfg = SweepConfig.model_validate(body)
                     run_id = registry.enqueue(cfg)
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, code=400)
