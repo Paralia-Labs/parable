@@ -2200,25 +2200,30 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
 // hand-duplicating the same 8 families' shapes twice. isotropic_scale is
 // deliberately absent (paradigm has no scale-recovery mechanism to score
 // against -- see sweep_config.py's own comment).
+// defaultLevels mirrors the single-run form's own min/max range for the same
+// family (see the Rotation/Translation/etc. perturbation rows above) so
+// flipping a family "enabled" here produces a working sweep immediately,
+// the same way every other field on this form ships with a real default
+// rather than an empty box the user must fill in before anything works.
 const SWEEP_FAMILIES = [
-  { key: "rotation", label: "Rotation", unit: "degrees", companions: [] },
-  { key: "translation", label: "Translation", unit: "mm", companions: [] },
-  { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", companions: [] },
-  { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", companions: [
+  { key: "rotation", label: "Rotation", unit: "degrees", defaultLevels: "5, 10, 20, 30", companions: [] },
+  { key: "translation", label: "Translation", unit: "mm", defaultLevels: "10, 25, 50, 100", companions: [] },
+  { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultLevels: "0.1, 0.2, 0.3, 0.5", companions: [] },
+  { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultLevels: "1, 2, 3", companions: [
     { name: "max_length_mm", label: "Fixed max length (mm)", default: 10.0 },
   ]},
-  { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", companions: [
+  { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", defaultLevels: "5, 10, 15, 20", companions: [
     { name: "min_count", label: "Fixed min count", default: 1 },
     { name: "max_count", label: "Fixed max count", default: 1 },
   ]},
-  { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", companions: [
+  { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", defaultLevels: "1, 2, 3", companions: [
     { name: "max_length_mm", label: "Fixed max length (mm)", default: 10.0 },
   ]},
-  { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", companions: [
+  { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", defaultLevels: "5, 10, 15, 20", companions: [
     { name: "min_count", label: "Fixed min count", default: 1 },
     { name: "max_count", label: "Fixed max count", default: 1 },
   ]},
-  { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", companions: [
+  { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", defaultLevels: "0.5, 1.0, 1.5, 2.0", companions: [
     { name: "clip_mm", label: "Fixed clip (mm, blank = default)", default: null },
   ]},
 ];
@@ -2253,7 +2258,7 @@ function renderMarginalSweepFields() {
     levelsGroup.className = "cs-input-group";
     levelsGroup.style.flex = "2";
     levelsGroup.innerHTML = `<span class="cs-input-label">Levels, ${fam.unit} (comma-separated)</span>
-      <input class="cs-input" type="text" name="sweep_${fam.key}_levels" placeholder="5, 10, 15, 20">`;
+      <input class="cs-input" type="text" name="sweep_${fam.key}_levels" value="${fam.defaultLevels}">`;
     row.appendChild(levelsGroup);
 
     const seedsGroup = document.createElement("label");
@@ -2422,6 +2427,28 @@ function validateProfileCards() {
   return null;
 }
 
+// Client-side check mirroring SeveritySweep's own validator (enabled
+// requires non-empty levels) -- an "enabled" toggle with no levels typed in
+// is an easy state to land in while exploring the form (e.g. clicking every
+// family's toggle to see what appears, without filling in levels for all of
+// them), and previously surfaced as a wall of one-per-family pydantic
+// errors instead of one clear, actionable message.
+function validateSweepFamilies(form) {
+  const readAll = SWEEP_FAMILIES.map(fam => ({ fam, sweep: readFamilySweep(form, fam) }));
+  const enabled = readAll.filter(r => r.sweep.enabled);
+  const emptyFamilies = enabled.filter(r => r.sweep.levels.length === 0).map(r => r.fam.label);
+  if (emptyFamilies.length === 1) {
+    return `"${emptyFamilies[0]}" is enabled but has no levels — add at least one severity level, or switch it off.`;
+  }
+  if (emptyFamilies.length > 1) {
+    return `These families are enabled but have no levels — add at least one severity level for each, or switch them off: ${emptyFamilies.join(", ")}.`;
+  }
+  if (enabled.length === 0 && document.querySelectorAll(".profile-card").length === 0) {
+    return "Enable at least one family, or add a profile, before generating a sweep.";
+  }
+  return null;
+}
+
 function onRunTypeChange() {
   const isSweep = document.getElementById("run-type-select").value === "sweep";
   document.getElementById("field-num-cases").hidden = isSweep;
@@ -2524,7 +2551,7 @@ async function submitGenerateForm(e) {
   errEl.hidden = true;
   const isSweep = document.getElementById("run-type-select").value === "sweep";
   if (isSweep) {
-    const validationError = validateProfileCards();
+    const validationError = validateSweepFamilies(e.target) || validateProfileCards();
     if (validationError) {
       errEl.textContent = validationError;
       errEl.hidden = false;
