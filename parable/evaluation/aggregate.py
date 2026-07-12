@@ -7,14 +7,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Maps each sweepable family (parable/sweep_config.py::FAMILY_FIELD_MAP) to
-# the ONE metric its severity curve should plot. In a marginal sweep every
-# other family is held at zero/disabled, so rotation's origin_error_mm and
-# translation's axis_error_degrees are structurally near-zero regardless of
-# severity -- plotting both per family would just show one degenerate curve
-# and one real one. Every non-invertible family plots dr_accuracy_pct, the
-# ground-truth-relative accuracy score (see field_metrics.py).
-FAMILY_METRIC: dict[str, str] = {
+# Maps each sweepable perturbation (parable/sweep_config.py::PERTURBATION_FIELD_MAP)
+# to the ONE metric its severity curve should plot. In a marginal sweep every
+# other perturbation is held at zero/disabled, so rotation's origin_error_mm
+# and translation's axis_error_degrees are structurally near-zero regardless
+# of severity -- plotting both per perturbation would just show one
+# degenerate curve and one real one. Every non-invertible perturbation plots
+# dr_accuracy_pct, the ground-truth-relative accuracy score (see
+# field_metrics.py).
+PERTURBATION_METRIC: dict[str, str] = {
     "rotation": "axis_error_degrees",
     "translation": "origin_error_mm",
     "mesh_decimation": "dr_accuracy_pct",
@@ -52,8 +53,9 @@ def load_case_metrics(run_dir: Path, case_id: str) -> dict | None:
 def load_sweep_manifest(run_dir: Path) -> list[dict]:
     """Reads manifest.csv and coerces numeric-looking columns back to
     float/bool, parsing sweep_severity_json back into a dict. Rows from a
-    non-sweep run (sweep_family/sweep_profile_name absent or empty) are
-    still returned as-is -- callers filter by family/profile as needed."""
+    non-sweep run (sweep_perturbation/sweep_profile_name absent or empty)
+    are still returned as-is -- callers filter by perturbation/profile as
+    needed."""
     path = run_dir / "manifest.csv"
     if not path.exists():
         return []
@@ -111,13 +113,13 @@ def _mean_se(values: list[float]) -> tuple[float | None, float | None]:
     return mean, math.sqrt(variance / n)
 
 
-def compute_level_stats(rows: list[dict], family: str, metric: str, threshold: float,
+def compute_level_stats(rows: list[dict], perturbation: str, metric: str, threshold: float,
                         direction: str) -> list[dict]:
     by_level: dict[float, list[dict]] = {}
     for row in rows:
-        if row.get("sweep_family") != family:
+        if row.get("sweep_perturbation") != perturbation:
             continue
-        level = row["severities"].get(family)
+        level = row["severities"].get(perturbation)
         if level is None:
             continue
         by_level.setdefault(level, []).append(row)
@@ -193,15 +195,15 @@ def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -
         return {"run_id": run_meta.get("run_id", run_dir.name), "is_sweep": False}
 
     rows = load_sweep_manifest(run_dir)
-    families_out = {}
-    for family in run_meta.get("sweep_families", []):
-        metric = FAMILY_METRIC.get(family)
+    perturbations_out = {}
+    for perturbation in run_meta.get("sweep_perturbations", []):
+        metric = PERTURBATION_METRIC.get(perturbation)
         if metric is None:
             continue
         direction = METRIC_WORSE_DIRECTION[metric]
         threshold = thresholds[metric]
-        levels = compute_level_stats(rows, family, metric, threshold, direction)
-        families_out[family] = {
+        levels = compute_level_stats(rows, perturbation, metric, threshold, direction)
+        perturbations_out[perturbation] = {
             "metric": metric, "unit": METRIC_UNIT[metric], "worse_direction": direction,
             "levels": levels,
             "threshold_crossing_severity": detect_threshold_crossing(levels, threshold, direction),
@@ -209,7 +211,7 @@ def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -
         }
 
     profiles_out = build_profile_table(rows)
-    marginal_n = sum(1 for r in rows if r.get("sweep_family"))
+    marginal_n = sum(1 for r in rows if r.get("sweep_perturbation"))
     profile_n = sum(1 for r in rows if r.get("sweep_profile_name"))
 
     return {
@@ -217,7 +219,7 @@ def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -
         "is_sweep": True,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "thresholds": thresholds,
-        "families": families_out,
+        "perturbations": perturbations_out,
         "profiles": profiles_out,
         "case_count": {"marginal": marginal_n, "profile": profile_n, "total": len(rows)},
     }

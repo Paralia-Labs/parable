@@ -213,54 +213,56 @@ This, plus a matching fix to `paradigm`'s binary STL reader/writer (vectorized n
 
 A plain run (above) draws each case's perturbation severities independently at random — good for
 exploratory/stress testing, but it doesn't answer "at what severity does `paradigm` start to fail?" A
-**severity sweep** answers that directly: it tests one family at a time across a range you set, with
-every other family switched off, so any accuracy drop is attributable to that one family alone.
+**severity sweep** answers that directly: it tests one perturbation at a time across a range you set,
+with every other perturbation switched off, so any accuracy drop is attributable to that one alone.
 
 **From the browser**: open the Generate form and set **Run type** to "Severity sweep." Two settings
-apply to every family you enable, not per family — **Resolution** (how many severities to test, evenly
-spaced across each enabled family's range) and **Replicates** (how many independently-generated
-specimens to test at each severity, so the reported result is an average rather than one lucky or
-unlucky sample) — plus a **Pass threshold** (%, default 90): the minimum fraction of the output grid
-that must be within tolerance of ground truth for a case to count as a pass, which drives the severity
-curves' dashed acceptance line and where they mark the algorithm as having crossed it. Below that,
-each of the 8 sweepable families gets one row: toggle it on, set **Min** and **Max** for its range —
-that's the whole per-family surface, no per-family replicate count, no discrete list of values to type,
-no fixed-companion fields (the mesh-hole/mesh-duplicate-faces families each have two sweepable axes —
-count and length — sharing one perturbation; whichever one you're not sweeping is held at a sane
-built-in constant automatically). A live estimate under the family rows shows roughly how many cases
-your current settings will run, so a too-wide range or too-high Resolution/Replicates is visible before
-you submit, not discovered by waiting. `isotropic_scale` isn't sweepable — `paradigm` has no
-scale-recovery mechanism, so there's no ground truth to score it against.
+apply to every perturbation you enable, not per perturbation — **Resolution** (how many severities to
+test, evenly spaced across each enabled perturbation's range) and **Replicates** (how many
+independently-generated specimens to test at each severity, so the reported result is an average rather
+than one lucky or unlucky sample) — plus a **Pass threshold** (%, default 90): the minimum fraction of
+the output grid that must be within tolerance of ground truth for a case to count as a pass, which
+drives the severity curves' dashed acceptance line and where they mark the algorithm as having crossed
+it. Below that, each of the 8 sweepable perturbations gets one row: toggle it on, set **Min** and
+**Max** for its range — that's the whole surface per perturbation, no per-perturbation replicate count,
+no discrete list of values to type, no fixed-companion fields (the mesh-hole/mesh-duplicate-faces
+perturbations each have two sweepable axes — count and length — sharing one perturbation; whichever one
+you're not sweeping is held at a sane built-in constant automatically). A live estimate under the rows
+shows roughly how many cases your current settings will run, so a too-wide range or too-high
+Resolution/Replicates is visible before you submit, not discovered by waiting. `isotropic_scale` isn't
+sweepable — `paradigm` has no scale-recovery mechanism, so there's no ground truth to score it against.
 
-Combined-defect testing (several families varied together in one specimen — "realistic profiles" in
-`sweep_config.py`) isn't exposed in the browser form; it's still available by hand-writing a
-`SweepConfig` YAML with a `profiles` list and running it via the CLI below. A browser-built sweep
-always submits `profiles: []`, so the viewer's operating-envelope panel (which only plots profile data)
-shows its empty state — the severity-curve panels, which are what a per-family range sweep produces,
-are unaffected by this.
+Combined-defect testing (several perturbations varied together in one specimen — "realistic profiles"
+in `sweep_config.py`'s own schema) isn't exposed in the browser form; it's still
+available by hand-writing a `SweepConfig` YAML with a `profiles` list and running it via the CLI below.
+A browser-built sweep always submits `profiles: []`, so the viewer's operating-envelope panel (which
+only plots profile data) shows its empty state — the severity-curve panels, which are what a
+per-perturbation range sweep produces, are unaffected by this.
 
 **From the CLI**: `parable sweep --config <path/to/sweep.yaml>`, reading a `SweepConfig` YAML file
-directly (see `sweep_config.py` for the full schema, including `profiles`, explicit per-level `levels`
-lists, and per-family `fixed_params` — the full generality the browser form deliberately doesn't
-expose). This is the only way to hand-author and version-control a specific sweep definition, since the
-browser form doesn't save/load its own state as a file.
+directly (see `sweep_config.py` for the full schema — its own field is named `perturbations`, matching
+the code's internal `PERTURBATION_FIELD_MAP` — including `profiles`, explicit per-level `levels` lists, and
+per-perturbation `fixed_params`: the full generality the browser form deliberately doesn't expose).
+This is the only way to hand-author and version-control a specific sweep definition, since the browser
+form doesn't save/load its own state as a file.
 
 **What appears once a sweep finishes**: open it in the viewer like any other run. A **severity-curve
-panel** appears on the Run Overview for every swept family — mean ± SE of that family's metric
-(`axis_error_degrees`/`origin_error_mm` for rotation/translation, `dr_accuracy_pct` — scored against
-your submitted Pass threshold — for every other family) against severity, with a dashed acceptance line
-and a marked crossing point: the answer to "at what severity does this start to fail." This panel (and
-the underlying `aggregate.json`, `is_sweep: false` for a plain run) doesn't appear for plain runs at all.
+panel** appears on the Run Overview for every swept perturbation — mean ± SE of that perturbation's
+metric (`axis_error_degrees`/`origin_error_mm` for rotation/translation, `dr_accuracy_pct` — scored
+against your submitted Pass threshold — for every other perturbation) against severity, with a dashed
+acceptance line and a marked crossing point: the answer to "at what severity does this start to fail."
+This panel (and the underlying `aggregate.json`, `is_sweep: false` for a plain run) doesn't appear for
+plain runs at all.
 
 **Cost**: a sweep always uses `paradigm`'s deterministic `"handrolled"` SDF backend (the UI sets this
 automatically when you switch to sweep mode; the CLI's `SweepConfig.paradigm` defaults to it too) —
 trustworthy per-severity numbers matter more here than raw speed, unlike a plain run's fast `"pysdf"`
 default, so a sweep isn't directly time-comparable case-for-case with a same-sized plain run. Total case
-count for a sweep is `(enabled families) × Resolution × Replicates` — the Generate form's live estimate
-computes this for you. With the grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s
+count for a sweep is `(enabled perturbations) × Resolution × Replicates` — the Generate form's live
+estimate computes this for you. With the grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s
 "Architecture: grid-free evaluation", ~6.3-7.6s/invocation), the default 5×3 settings across all 8
-families is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller sweeps (fewer families enabled,
-or a lower Resolution/Replicates) scale down proportionally. Both the local devserver and the hosted
+perturbations is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller sweeps (fewer
+perturbations enabled, or a lower Resolution/Replicates) scale down proportionally. Both the local devserver and the hosted
 service run every generation (plain or sweep) through one shared, single-worker queue, so a sweep
 occupies that worker for its full duration — a queued sweep will hold up anyone else's plain run behind
 it until it finishes.
@@ -283,11 +285,11 @@ Generation (both local and hosted), five perturbation stages (pose, isotropic sc
 
 - **Field self-consistency scoring**: `paradigm`'s deviation field (`dR`) has no independently-known correct value for any specimen, real or synthetic — the only ground truth available is comparing the field recovered from a *damaged* scan against the field recovered from the same specimen's own baseline. `cli.py::_run_one_case` does a dual invocation (perturbed mesh, then the post-pose-scale `scaled` mesh in-memory) whenever `mode="api"`, and `evaluation/field_metrics.py` computes `dr_accuracy_pct` (percentage of the output grid within tolerance), RMS/max/p95 magnitude, and a spatial breakdown by anatomical position (distal/shaft/proximal).
 - **Three-tier structural outcome, not two**: crash (`success=False`), degraded fallback (`cap_detected=False`, now read from `paradigm.api`'s `ParadigmOutput.metrics` by `runners/paradigm_adapter.py`), and accuracy-scored success. In a well-designed algorithm crashes should be rare; the interesting signal is the accuracy distribution among the cases that *do* return a result, which is what `dr_accuracy_pct` is for.
-- **`isotropic_scale` is implemented but deliberately unscored** (and defaults `enabled: false` above for exactly this reason) — `paradigm` has no scale-recovery mechanism, and there's no real-world scenario where a realistically leg-sized scan's absolute scale is even knowable to be "wrong." The perturbation stays as a real capability — it just doesn't feed any metric, and `sweep_config.py::FAMILY_FIELD_MAP` has no entry for it either.
+- **`isotropic_scale` is implemented but deliberately unscored** (and defaults `enabled: false` above for exactly this reason) — `paradigm` has no scale-recovery mechanism, and there's no real-world scenario where a realistically leg-sized scan's absolute scale is even knowable to be "wrong." The perturbation stays as a real capability — it just doesn't feed any metric, and `sweep_config.py::PERTURBATION_FIELD_MAP` has no entry for it either.
 - **Determinism & backend comparison as a reusable capability**: `sdf_backend` (`config.py::ParadigmConfig.sdf_backend`) is a first-class config field threaded through `run_paradigm`, given the confirmed `pysdf` non-determinism finding. It defaults to `"pysdf"` for a plain `RunConfig` run (matching `paradigm`'s own default and keeping ordinary runs fast — the pure-numpy `handrolled` path is ~8 min/invocation without the `numba` extra, a real perf regression when this was briefly the global default); `sweep_config.py::SweepConfig.paradigm` defaults to `"handrolled"` instead, since sweeps are where trustworthy per-severity numbers matter most and the extra cost is worth it there specifically. `evaluation/determinism.py::check_repeat_determinism` runs a sampled repeat invocation (`EvaluationConfig.determinism_check_every_n_cases`) and diffs `dr` grids — confirmed empirically that two `handrolled` runs on identical input are bit-identical. The full `pysdf`-vs-`handrolled` trade study itself is a separate future write-up, not built here.
 - **Operating-envelope cluster view**: the viewer's headline addition — a scatter of combined-perturbation ("realistic profile") cases in defect-severity space, colored by `dr_accuracy_pct`, with a live accuracy-threshold slider. Shows *where* the algorithm stays valid, not just a mean-error-vs-severity number.
-- **A structured severity-sweep mode and aggregation layer**: `sweep_config.py::SweepConfig`/`expand_sweep` produce a severity-level × seed-count case grid with blocked/paired seeding (same synthetic specimen and perturbation-direction draw reused across severity levels, sharpening the dose-response curve); `evaluation/aggregate.py::write_aggregate` computes per-family mean/SE/pass-rate/threshold-crossing into `runs/<run_id>/aggregate.json`. `RunConfig`'s original random-in-range mode is untouched, still the right tool for exploratory/stress-test runs.
-- **Topology defects beyond holes**: named, parameterized perturbation families beyond today's geometric ones — `mesh_hole.py` already covers open-boundary holes; still missing are self-intersections, orphan fragments, and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py`/`mesh_decimation.py`/`mesh_hole.py` are the existing precedents for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable. **This is the one remaining item not yet built.**
+- **A structured severity-sweep mode and aggregation layer**: `sweep_config.py::SweepConfig`/`expand_sweep` produce a severity-level × seed-count case grid with blocked/paired seeding (same synthetic specimen and perturbation-direction draw reused across severity levels, sharpening the dose-response curve); `evaluation/aggregate.py::write_aggregate` computes per-perturbation mean/SE/pass-rate/threshold-crossing into `runs/<run_id>/aggregate.json`. `RunConfig`'s original random-in-range mode is untouched, still the right tool for exploratory/stress-test runs.
+- **Topology defects beyond holes**: named, parameterized perturbations beyond today's geometric ones — `mesh_hole.py` already covers open-boundary holes; still missing are self-intersections, orphan fragments, and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py`/`mesh_decimation.py`/`mesh_hole.py` are the existing precedents for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable. **This is the one remaining item not yet built.**
 - **Review UI**: the severity-curve panel, operating-envelope cluster view (with pairwise-scatter and parallel-coordinates modes), field-comparison heatmap card, determinism card, and cap-detection indicator all slotted into the existing card/filter/sort machinery without a rework, as anticipated.
 
 See `CLAUDE.md`'s **"Validation metrics — implemented"** section for the concrete schema (`EvaluationResult`), the dual-invocation architecture (including a baseline-mesh correction made during implementation — the comparison baseline is the post-pose-scale mesh, not the original pre-perturbation one), and the full rationale behind each item above, and its **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, the established `enabled`/`min_*`/`max_*` config convention, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose and isotropic scale do, versus ones that don't, like gaussian surface noise) before starting on the topology-defects item above.

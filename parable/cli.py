@@ -139,7 +139,7 @@ def _run_one_case(
         # `final_mesh` are byte-identical, and a second full pipeline
         # invocation would just recompute an already-known, uninformative
         # zero-diff result. parable's own default PerturbationConfig has
-        # every non-invertible family disabled, so this is the common case
+        # every non-invertible perturbation disabled, so this is the common case
         # for a plain `parable run` -- paying for a second paradigm
         # invocation there for no signal is what made runs catastrophically
         # slow. A severity-0 case in a SweepConfig marginal sweep still has
@@ -331,7 +331,7 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
     parable/sweep_config.py). Reuses _run_one_case verbatim per case -- it's
     already agnostic to run_id/num_cases/base_seed -- so this is purely an
     orchestration layer on top of the same per-case execution path
-    run_config() uses. Writes 3 extra manifest columns (sweep_family,
+    run_config() uses. Writes 3 extra manifest columns (sweep_perturbation,
     sweep_profile_name, sweep_severity_json; empty for a plain RunConfig run)
     and, at the end, writes runs/<run_id>/aggregate.json via
     evaluation/aggregate.py -- the one computed artifact both this run's
@@ -347,7 +347,7 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
         "num_cases": len(cases),
         "base_seed": sweep.base_seed,
         "is_sweep": True,
-        "sweep_families": [f for f, spec in sweep.families.items() if spec.enabled],
+        "sweep_perturbations": [p for p, spec in sweep.perturbations.items() if spec.enabled],
         "sweep_profiles": [p.name for p in sweep.profiles],
     })
 
@@ -380,7 +380,7 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
             }
             print(f"{case.case_id}: harness error: {exc}")
 
-        row["sweep_family"] = case.sweep_family
+        row["sweep_perturbation"] = case.sweep_perturbation
         row["sweep_profile_name"] = case.sweep_profile_name
         row["sweep_severity_json"] = json.dumps(case.severities)
         append_manifest_row(manifest_path, row)

@@ -379,7 +379,7 @@
           <span class="cs-input-label">Run type</span>
           <select class="cs-select" id="run-type-select">
             <option value="single" selected>Single run — random-in-range cases</option>
-            <option value="sweep">Severity sweep — dose-response curves per family</option>
+            <option value="sweep">Severity sweep — dose-response curves per perturbation</option>
           </select>
         </label>
         <div class="two-col">
@@ -500,16 +500,16 @@
 
         <div id="fields-sweep-perturb" hidden>
           <div class="rail-heading">Severity sweep</div>
-          <p class="rail-note">Each family you enable below is tested across its own Min–Max range, one family
-            at a time, with every other perturbation switched off — so any accuracy drop can be attributed to
-            that one family alone. <b>Resolution</b> and <b>Replicates</b> apply to every enabled family the
-            same way: Resolution spreads that many severities evenly across the range; Replicates repeats each
-            severity on that many independently-generated specimens, so the reported result is an average, not
-            one lucky or unlucky sample.</p>
+          <p class="rail-note">Each perturbation you enable below is tested across its own Min–Max range, one
+            perturbation at a time, with every other perturbation switched off — so any accuracy drop can be
+            attributed to that one perturbation alone. <b>Resolution</b> and <b>Replicates</b> apply to every
+            enabled perturbation the same way: Resolution spreads that many severities evenly across the
+            range; Replicates repeats each severity on that many independently-generated specimens, so the
+            reported result is an average, not one lucky or unlucky sample.</p>
 
           <div class="two-col">
             <label class="cs-input-group">
-              <span class="cs-input-label">Resolution (severities per family)</span>
+              <span class="cs-input-label">Resolution (severities per perturbation)</span>
               <input class="cs-input" type="number" id="sweep-resolution" value="5" min="2" step="1">
             </label>
             <label class="cs-input-group">
@@ -522,7 +522,7 @@
             <input class="cs-input" type="number" id="sweep-pass-threshold" value="90" min="1" max="100" step="1">
           </label>
 
-          <div id="sweep-family-fields"></div>
+          <div id="sweep-perturbation-fields"></div>
 
           <p class="rail-note" id="sweep-cost-estimate"></p>
         </div>
@@ -1012,7 +1012,7 @@ class RunTab {
 
     this.allRows = [];
     this.runMeta = { paradigm_mode: null };
-    this.aggregate = null; // aggregate.json -- null (not a sweep) or {is_sweep:true, families, profiles, thresholds}
+    this.aggregate = null; // aggregate.json -- null (not a sweep) or {is_sweep:true, perturbations, profiles, thresholds}
     this.envelopeThreshold = null; // set from aggregate.thresholds.dr_accuracy_pct on first load
     this.envelopeParallelCoords = new Set(); // profile names currently toggled to parallel-coords view
     this.dataBounds = {
@@ -1517,19 +1517,19 @@ function svgEl(tag, attrs) {
 function renderSeverityPanel(tab) {
   const el = document.getElementById("severity-charts");
   el.innerHTML = "";
-  const families = tab.aggregate.families || {};
+  const perturbations = tab.aggregate.perturbations || {};
   const tooltip = document.getElementById("chart-tooltip");
-  const entries = Object.entries(families).filter(([, f]) => f.levels && f.levels.length);
+  const entries = Object.entries(perturbations).filter(([, f]) => f.levels && f.levels.length);
   if (!entries.length) {
-    el.innerHTML = `<div class="empty-note">No family sweep data in this run.</div>`;
+    el.innerHTML = `<div class="empty-note">No perturbation sweep data in this run.</div>`;
     return;
   }
-  for (const [family, data] of entries) {
+  for (const [perturbation, data] of entries) {
     const card = document.createElement("div");
     card.className = "cs-card severity-chart-card";
     const title = document.createElement("div");
     title.className = "severity-chart-title";
-    title.textContent = `${family} (${data.metric}, ${data.unit})`;
+    title.textContent = `${perturbation} (${data.metric}, ${data.unit})`;
     card.appendChild(title);
 
     const W = 320, H = 140, PAD = 28;
@@ -1596,7 +1596,7 @@ function renderSeverityPanel(tab) {
    Operating-envelope cluster view (Run Overview, sweep runs only) — one
    group per "realistic profile", pairwise-scatter small multiples by
    default (parallel-coordinates as an opt-in toggle for 3+ varying
-   families, where pairwise panels alone can hide combination-specific
+   perturbations, where pairwise panels alone can hide combination-specific
    failures).
    ========================================================================== */
 
@@ -1619,12 +1619,12 @@ function renderEnvelopePanel(tab) {
     const cases = (profiles[name].cases || []).filter(c => c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined);
     const block = document.createElement("div");
     block.className = "envelope-profile-block";
-    const families = cases.length ? Object.keys(cases[0].severities) : [];
+    const perturbations = cases.length ? Object.keys(cases[0].severities) : [];
 
     const heading = document.createElement("div");
     heading.className = "envelope-profile-heading";
     heading.innerHTML = `<div class="rail-heading">${name}</div>`;
-    if (families.length >= 3) {
+    if (perturbations.length >= 3) {
       const toggle = document.createElement("chip-toggle");
       toggle.dataset.key = "parallel-coords";
       toggle.textContent = "parallel coordinates";
@@ -1643,10 +1643,10 @@ function renderEnvelopePanel(tab) {
       continue;
     }
 
-    if (families.length >= 3 && tab.envelopeParallelCoords.has(name)) {
-      block.appendChild(renderParallelCoordinates(tab, cases, families));
+    if (perturbations.length >= 3 && tab.envelopeParallelCoords.has(name)) {
+      block.appendChild(renderParallelCoordinates(tab, cases, perturbations));
     } else {
-      block.appendChild(renderPairwiseScatters(tab, cases, families));
+      block.appendChild(renderPairwiseScatters(tab, cases, perturbations));
     }
 
     const legend = document.createElement("div");
@@ -1681,13 +1681,13 @@ function renderEnvelopePanel(tab) {
 
 function pairKey(a, b) { return `${a}::${b}`; }
 
-function renderPairwiseScatters(tab, cases, families) {
+function renderPairwiseScatters(tab, cases, perturbations) {
   const wrap = document.createElement("div");
   wrap.className = "envelope-scatter-grid";
   const pairs = [];
-  if (families.length === 1) pairs.push([families[0], families[0]]);
-  for (let i = 0; i < families.length; i++) {
-    for (let j = i + 1; j < families.length; j++) pairs.push([families[i], families[j]]);
+  if (perturbations.length === 1) pairs.push([perturbations[0], perturbations[0]]);
+  for (let i = 0; i < perturbations.length; i++) {
+    for (let j = i + 1; j < perturbations.length; j++) pairs.push([perturbations[i], perturbations[j]]);
   }
   const tooltip = document.getElementById("chart-tooltip");
 
@@ -1733,32 +1733,32 @@ function renderPairwiseScatters(tab, cases, families) {
   return wrap;
 }
 
-function renderParallelCoordinates(tab, cases, families) {
+function renderParallelCoordinates(tab, cases, perturbations) {
   const card = document.createElement("div");
   card.className = "cs-card";
   const W = 560, H = 260, PAD = 40;
   const svg = svgEl("svg", { class: "envelope-scatter-svg", viewBox: `0 0 ${W} ${H}`, style: "height:280px;" });
-  const axisX = i => PAD + (families.length > 1 ? i / (families.length - 1) : 0.5) * (W - 2 * PAD);
-  const ranges = families.map(f => {
-    const vals = cases.map(c => c.severities[f]);
+  const axisX = i => PAD + (perturbations.length > 1 ? i / (perturbations.length - 1) : 0.5) * (W - 2 * PAD);
+  const ranges = perturbations.map(p => {
+    const vals = cases.map(c => c.severities[p]);
     return { min: Math.min(...vals), max: Math.max(...vals) };
   });
-  const normY = (fi, v) => {
-    const { min, max } = ranges[fi];
+  const normY = (pi, v) => {
+    const { min, max } = ranges[pi];
     const t = max > min ? (v - min) / (max - min) : 0.5;
     return H - PAD - t * (H - 2 * PAD);
   };
 
-  families.forEach((f, i) => {
+  perturbations.forEach((p, i) => {
     svg.appendChild(svgEl("line", { x1: axisX(i), x2: axisX(i), y1: PAD, y2: H - PAD, stroke: "var(--color-rule)" }));
     const label = svgEl("text", { x: axisX(i), y: H - PAD + 16, "text-anchor": "middle", "font-size": 10, fill: "var(--color-ink-faint)" });
-    label.textContent = f;
+    label.textContent = p;
     svg.appendChild(label);
   });
 
   const tooltip = document.getElementById("chart-tooltip");
   for (const c of cases) {
-    const points = families.map((f, i) => `${axisX(i)},${normY(i, c.severities[f])}`).join(" ");
+    const points = perturbations.map((p, i) => `${axisX(i)},${normY(i, c.severities[p])}`).join(" ");
     const color = rgbCss(sequentialAccuracyColor(c.dr_accuracy_pct));
     const line = svgEl("polyline", {
       points, fill: "none", stroke: color, "stroke-width": 1.5, opacity: 0.85,
@@ -2217,10 +2217,10 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
    View: Generate form
    ========================================================================== */
 
-// Single source of truth for the 8 sweepable families (sweep_config.py's
-// FAMILY_FIELD_MAP). isotropic_scale is deliberately absent (paradigm has no
-// scale-recovery mechanism to score against -- see sweep_config.py's own
-// comment).
+// Single source of truth for the 8 sweepable perturbations (sweep_config.py's
+// PERTURBATION_FIELD_MAP). isotropic_scale is deliberately absent (paradigm
+// has no scale-recovery mechanism to score against -- see sweep_config.py's
+// own comment).
 //
 // defaultMin/defaultMax are engineering-judgment starting points, NOT
 // measured breaking points -- picked to plausibly span from "should clearly
@@ -2228,29 +2228,29 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
 // extreme (e.g. rotation/translation/decimation extrapolate past the
 // single-run form's own "plausible scan" defaults; mesh-defect counts and
 // noise sigma follow the ranges described directly when this UI was
-// requested). Re-tune per family once a first sweep's threshold_crossing
-// data shows where the real falloff is.
+// requested). Re-tune per perturbation once a first sweep's
+// threshold_crossing data shows where the real falloff is.
 //
-// fixedDefault holds the non-swept side of a two-axis family (e.g. sweeping
-// mesh_hole_count still needs *some* hole length to produce a visible hole)
-// -- a constant, not a user-facing field, per the "too much control exposed"
-// simplification. gaussian_surface_noise's clip_mm=15 is a correctness fix,
-// not just a default: the perturbation's own built-in clip is 2.0mm
-// (config.py's GaussianSurfaceNoiseConfig) -- left at that while sweeping
-// sigma up to 10mm, every severity above ~2mm would get clipped down to the
-// same effective noise and the top of the curve would flatten out
-// meaninglessly. clip_mm has to scale with the intended sigma range.
-const SWEEP_FAMILIES = [
+// fixedDefault holds the non-swept side of a two-axis perturbation (e.g.
+// sweeping mesh_hole_count still needs *some* hole length to produce a
+// visible hole) -- a constant, not a user-facing field, per the "too much
+// control exposed" simplification. gaussian_surface_noise's clip_mm=15 is a
+// correctness fix, not just a default: the perturbation's own built-in clip
+// is 2.0mm (config.py's GaussianSurfaceNoiseConfig) -- left at that while
+// sweeping sigma up to 10mm, every severity above ~2mm would get clipped
+// down to the same effective noise and the top of the curve would flatten
+// out meaninglessly. clip_mm has to scale with the intended sigma range.
+const SWEEP_PERTURBATIONS = [
   { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 60, fixedDefault: {} },
   { key: "translation", label: "Translation", unit: "mm", defaultMin: 0, defaultMax: 150, fixedDefault: {} },
   { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultMin: 0, defaultMax: 0.8, fixedDefault: {} },
   { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
-  // Min can't be 0 for the two "length" families: max_length_mm feeds
+  // Min can't be 0 for the two "length" perturbations: max_length_mm feeds
   // MeshHoleConfig/MeshDuplicateFacesConfig, both of which reject
   // max_length_mm<=0 ("must be positive", config.py) -- a zero-length hole
   // isn't a valid concept the way zero *count* is. minExclusiveZero flags
-  // this so validateSweepFamilies catches a user-set Min of 0 with a clear
-  // message instead of a raw pydantic error from the server.
+  // this so validateSweepPerturbations catches a user-set Min of 0 with a
+  // clear message instead of a raw pydantic error from the server.
   { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
   { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
   { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
@@ -2265,50 +2265,50 @@ function linspace(min, max, n) {
 }
 
 function renderMarginalSweepFields() {
-  const container = document.getElementById("sweep-family-fields");
-  for (const fam of SWEEP_FAMILIES) {
+  const container = document.getElementById("sweep-perturbation-fields");
+  for (const perturbation of SWEEP_PERTURBATIONS) {
     const heading = document.createElement("div");
     heading.className = "rail-heading";
-    heading.textContent = fam.label;
+    heading.textContent = perturbation.label;
     container.appendChild(heading);
 
     const row = document.createElement("div");
     row.className = "perturb-row";
     const toggle = document.createElement("chip-toggle");
-    toggle.dataset.key = `sweep_${fam.key}_enabled`;
+    toggle.dataset.key = `sweep_${perturbation.key}_enabled`;
     toggle.textContent = "enabled";
     row.appendChild(toggle);
 
     const minGroup = document.createElement("label");
     minGroup.className = "cs-input-group";
     minGroup.style.flex = "1";
-    minGroup.innerHTML = `<span class="cs-input-label">Min ${fam.unit}</span>
-      <input class="cs-input sweep-family-input" type="number" name="sweep_${fam.key}_min" value="${fam.defaultMin}" step="any">`;
+    minGroup.innerHTML = `<span class="cs-input-label">Min ${perturbation.unit}</span>
+      <input class="cs-input sweep-perturbation-input" type="number" name="sweep_${perturbation.key}_min" value="${perturbation.defaultMin}" step="any">`;
     row.appendChild(minGroup);
 
     const maxGroup = document.createElement("label");
     maxGroup.className = "cs-input-group";
     maxGroup.style.flex = "1";
-    maxGroup.innerHTML = `<span class="cs-input-label">Max ${fam.unit}</span>
-      <input class="cs-input sweep-family-input" type="number" name="sweep_${fam.key}_max" value="${fam.defaultMax}" step="any">`;
+    maxGroup.innerHTML = `<span class="cs-input-label">Max ${perturbation.unit}</span>
+      <input class="cs-input sweep-perturbation-input" type="number" name="sweep_${perturbation.key}_max" value="${perturbation.defaultMax}" step="any">`;
     row.appendChild(maxGroup);
 
     container.appendChild(row);
   }
 }
 
-function readFamilySweep(form, fam, resolution, replicates) {
+function readPerturbationSweep(form, perturbation, resolution, replicates) {
   const data = new FormData(form);
-  const enabled = !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`).on;
-  const min = parseFloat(data.get(`sweep_${fam.key}_min`));
-  const max = parseFloat(data.get(`sweep_${fam.key}_max`));
+  const enabled = !!document.querySelector(`chip-toggle[data-key="sweep_${perturbation.key}_enabled"]`).on;
+  const min = parseFloat(data.get(`sweep_${perturbation.key}_min`));
+  const max = parseFloat(data.get(`sweep_${perturbation.key}_max`));
   let levels = (Number.isNaN(min) || Number.isNaN(max)) ? [] : linspace(min, max, resolution);
   // mesh_hole_count/mesh_duplicate_faces_count sweep an int field
   // (min_count/max_count, config.py) via a model_copy(update=...) that
   // skips validation -- a fractional linspace point would silently write a
-  // float into an int field, so these two families must round.
-  if (fam.integer) levels = levels.map(v => Math.round(v));
-  return { enabled, min, max, levels, seeds_per_level: replicates, fixed_params: fam.fixedDefault };
+  // float into an int field, so these two perturbations must round.
+  if (perturbation.integer) levels = levels.map(v => Math.round(v));
+  return { enabled, min, max, levels, seeds_per_level: replicates, fixed_params: perturbation.fixedDefault };
 }
 
 function readSweepGlobals(form) {
@@ -2328,8 +2328,8 @@ function updateSweepCostEstimate(form) {
   const el = document.getElementById("sweep-cost-estimate");
   if (!el) return;
   const { resolution, replicates } = readSweepGlobals(form);
-  const enabledCount = SWEEP_FAMILIES.filter(fam =>
-    !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`)?.on
+  const enabledCount = SWEEP_PERTURBATIONS.filter(perturbation =>
+    !!document.querySelector(`chip-toggle[data-key="sweep_${perturbation.key}_enabled"]`)?.on
   ).length;
   const totalCases = enabledCount * resolution * replicates;
   const mode = new FormData(form).get("paradigm_mode") || "stub";
@@ -2338,24 +2338,24 @@ function updateSweepCostEstimate(form) {
     const minutes = (totalCases * SECONDS_PER_API_CASE) / 60;
     text += ` — roughly ${minutes < 1 ? "under a minute" : `~${minutes.toFixed(minutes < 10 ? 1 : 0)} min`} (approximate)`;
   }
-  el.textContent = enabledCount === 0 ? "Enable at least one family to see an estimate." : text;
+  el.textContent = enabledCount === 0 ? "Enable at least one perturbation to see an estimate." : text;
 }
 
-// Simplified validation: is there at least one enabled family, and is every
-// enabled family's range sane? Replaces the old per-family "levels" and
-// profile validators now that ranges are two plain numbers instead of a
-// hand-typed list and profiles are gone.
-function validateSweepFamilies(form) {
+// Simplified validation: is there at least one enabled perturbation, and is
+// every enabled perturbation's range sane? Replaces the old per-perturbation
+// "levels" and profile validators now that ranges are two plain numbers
+// instead of a hand-typed list and profiles are gone.
+function validateSweepPerturbations(form) {
   const { resolution, replicates } = readSweepGlobals(form);
   if (resolution < 2) return "Resolution must be at least 2 (one point can't show a trend).";
   if (replicates < 1) return "Replicates must be at least 1.";
-  const enabled = SWEEP_FAMILIES.filter(fam => !!document.querySelector(`chip-toggle[data-key="sweep_${fam.key}_enabled"]`).on);
-  if (enabled.length === 0) return "Enable at least one family before generating a sweep.";
-  for (const fam of enabled) {
-    const sweep = readFamilySweep(form, fam, resolution, replicates);
-    if (Number.isNaN(sweep.min) || Number.isNaN(sweep.max)) return `"${fam.label}" needs both a Min and a Max.`;
-    if (sweep.min > sweep.max) return `"${fam.label}"'s Min must be ≤ its Max.`;
-    if (fam.minExclusiveZero && sweep.min <= 0) return `"${fam.label}"'s Min must be greater than 0 (a zero-length hole isn't a valid defect).`;
+  const enabled = SWEEP_PERTURBATIONS.filter(perturbation => !!document.querySelector(`chip-toggle[data-key="sweep_${perturbation.key}_enabled"]`).on);
+  if (enabled.length === 0) return "Enable at least one perturbation before generating a sweep.";
+  for (const perturbation of enabled) {
+    const sweep = readPerturbationSweep(form, perturbation, resolution, replicates);
+    if (Number.isNaN(sweep.min) || Number.isNaN(sweep.max)) return `"${perturbation.label}" needs both a Min and a Max.`;
+    if (sweep.min > sweep.max) return `"${perturbation.label}"'s Min must be ≤ its Max.`;
+    if (perturbation.minExclusiveZero && sweep.min <= 0) return `"${perturbation.label}"'s Min must be greater than 0 (a zero-length hole isn't a valid defect).`;
   }
   return null;
 }
@@ -2378,11 +2378,11 @@ function onRunTypeChange() {
 function buildSweepConfigFromForm(form) {
   const data = new FormData(form);
   const { resolution, replicates, passThresholdPct } = readSweepGlobals(form);
-  const families = {};
-  for (const fam of SWEEP_FAMILIES) families[fam.key] = readFamilySweep(form, fam, resolution, replicates);
+  const perturbations = {};
+  for (const perturbation of SWEEP_PERTURBATIONS) perturbations[perturbation.key] = readPerturbationSweep(form, perturbation, resolution, replicates);
   const config = {
     base_seed: parseInt(data.get("base_seed"), 10) || 0,
-    families,
+    perturbations,
     pass_threshold_pct: Number.isNaN(passThresholdPct) ? 90 : passThresholdPct,
     paradigm: {
       mode: data.get("paradigm_mode") || "stub",
@@ -2463,7 +2463,7 @@ async function submitGenerateForm(e) {
   errEl.hidden = true;
   const isSweep = document.getElementById("run-type-select").value === "sweep";
   if (isSweep) {
-    const validationError = validateSweepFamilies(e.target);
+    const validationError = validateSweepPerturbations(e.target);
     if (validationError) {
       errEl.textContent = validationError;
       errEl.hidden = false;
@@ -2491,7 +2491,7 @@ document.getElementById("run-type-select").addEventListener("change", onRunTypeC
 
 // Live cost estimate: recompute on every input that affects it. chip-toggle
 // changes bubble as a "chip-toggle" custom event (delegated at the form
-// level so per-family listeners aren't needed); plain inputs use "input".
+// level so per-perturbation listeners aren't needed); plain inputs use "input".
 const generateFormEl = document.getElementById("generate-form");
 generateFormEl.addEventListener("chip-toggle", () => updateSweepCostEstimate(generateFormEl));
 generateFormEl.addEventListener("input", () => updateSweepCostEstimate(generateFormEl));
