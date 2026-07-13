@@ -616,12 +616,15 @@
           combined defect profile (rotation, translation, scale, decimation, holes, duplicates, noise)
           — cases with similar defects sit near each other — and answers a different question: whether
           certain <em>combinations</em> of defects tend to co-occur and cluster into recognizable
-          failure modes, structure a per-perturbation ranking can't show. Each boxed callout names
-          the 1-2 defect dimensions that set a cluster apart <em>and</em> its own average accuracy
-          against the run's overall average, so a cluster's color is explained directly in its label,
-          not left to infer from the dots alone. Color still fades from red (unacceptable) through
-          yellow (at the threshold below) to green (accurate). Hover a point for its exact values;
-          every title, legend, and label here is baked into SVG/PNG downloads too.
+          failure modes, structure a per-perturbation ranking can't show. Only clusters averaging
+          below the accuracy threshold get a permanent boxed callout — naming the 1-2 defect
+          dimensions that set them apart <em>and</em> their own average accuracy against the run's
+          overall average, so a bad cluster's color is explained directly in its label — since those
+          are the only ones worth cluttering the chart, and its own SVG/PNG export, with. Every other
+          cluster is still fully inspectable: hover its dashed outline (or any point, for that
+          case's own exact values) to see the same composition-plus-accuracy detail without it
+          sitting on screen by default. Color still fades from red (unacceptable) through yellow (at
+          the threshold below) to green (accurate).
         </div>
         <div class="umap-threshold-row">
           <label for="umap-threshold-slider">Accuracy threshold</label>
@@ -2492,7 +2495,9 @@ function mergeClusterLabels(clusters, points, varyingKeys, tab, px, py) {
     const pooled = memberClusters.flat();
     const stat = clusterOutcomeStat(tab, pooled, points);
     return {
-      lines: stat ? [desc, stat] : [desc],
+      lines: stat ? [desc, stat.text] : [desc],
+      mean: stat ? stat.mean : null,
+      points: pooled,
       idealX: centroids[anchorIdx].x, idealY: centroids[anchorIdx].y,
       centroids,
     };
@@ -2519,7 +2524,10 @@ function outcomeScalar(tab, c) {
 // chart. Compares the cluster's own mean outcome (dr_accuracy_pct-first /
 // pass-fail-fallback, same as outcomeScalar) against the run's overall
 // scored mean. Returns null rather than a misleading number when either
-// side doesn't have enough scored cases to mean anything.
+// side doesn't have enough scored cases to mean anything. Returns the raw
+// `mean` alongside the formatted `text` so callers (mergeClusterLabels) can
+// decide static-vs-hover-only by comparing against tab.umapColorThreshold
+// without re-parsing the string.
 function clusterOutcomeStat(tab, clusterPoints, allPoints) {
   const clusterScored = clusterPoints.map(p => outcomeScalar(tab, p.case)).filter(v => v !== null);
   const allScored = allPoints.map(p => outcomeScalar(tab, p.case)).filter(v => v !== null);
@@ -2528,7 +2536,7 @@ function clusterOutcomeStat(tab, clusterPoints, allPoints) {
   const clusterMean = mean(clusterScored), runMean = mean(allScored);
   const delta = clusterMean - runMean;
   const deltaText = Math.abs(delta) < 3 ? "near run avg" : `${Math.round(Math.abs(delta))}pts ${delta < 0 ? "below" : "above"} run avg`;
-  return `${fmt(clusterMean, 0)}% avg accuracy (${deltaText})`;
+  return { text: `${fmt(clusterMean, 0)}% avg accuracy (${deltaText})`, mean: clusterMean };
 }
 
 // Box size for a cluster callout's 1-2 lines of text, for placeLabel.
@@ -2667,17 +2675,25 @@ async function renderUmapPanel(tab) {
   // Three vertical bands in one SVG -- title / plot+cluster callouts /
   // legend+caption -- so the exported file is self-explanatory on its own,
   // with no separate on-screen-vs-export representation to keep in sync.
-  const W = 560, TITLE_H = 30, PLOT_H = 320, FOOT_H = 46, PAD = 24;
+  // The canvas is much wider than the point-plotting region itself: the
+  // inner region (PLOT_W) stays a centered, undistorted square-ish zone so
+  // the UMAP layout isn't stretched, while the generous side margins this
+  // creates are reserved for static (below-threshold) cluster callouts to
+  // dock into, rather than competing with the point cloud for room.
+  const W = 900, TITLE_H = 30, PLOT_H = 340, FOOT_H = 46, PAD = 24;
   const H = TITLE_H + PLOT_H + FOOT_H;
+  const PLOT_W = 420;
   const plotCx = W / 2, plotCy = TITLE_H + PLOT_H / 2;
+  const plotX1 = plotCx - PLOT_W / 2, plotX2 = plotCx + PLOT_W / 2;
+  const plotY1 = TITLE_H + PAD, plotY2 = TITLE_H + PLOT_H - PAD;
   const xSpan = (xMax - xMin) || 1, ySpan = (yMax - yMin) || 1;
-  const scale = Math.min((W - 2 * PAD) / xSpan, (PLOT_H - 2 * PAD) / ySpan);
+  const scale = Math.min((PLOT_W - 2 * PAD) / xSpan, (plotY2 - plotY1) / ySpan);
   const xCenter = (xMin + xMax) / 2, yCenter = (yMin + yMax) / 2;
   const px = v => plotCx + (v - xCenter) * scale;
   const py = v => plotCy - (v - yCenter) * scale; // flip: higher embedding-y renders higher on screen
-  // Cluster callouts route around each other by reading/writing this same
-  // array. Kept within PAD of the plot edges so no displaced callout runs
-  // into the title or legend bands.
+  // Static callouts route around each other by reading/writing this same
+  // array. Spans the full wide canvas (not just the inner plot) so the
+  // ring search can actually land them in the side margins.
   const placedLabelBoxes = [];
   const plotBounds = { x1: PAD, x2: W - PAD, y1: TITLE_H + PAD, y2: TITLE_H + PLOT_H - PAD };
 
@@ -2689,7 +2705,62 @@ async function renderUmapPanel(tab) {
   title.textContent = `Defect similarity (UMAP) — ${tab.runId}`;
   svg.appendChild(title);
 
+  // UMAP's own coordinate scale is arbitrary and unitless -- only relative
+  // distance between points is meaningful (see computeUmapEmbedding) -- so
+  // this frame is deliberately tick-less; numbers here would imply a
+  // precision that doesn't exist. Its only job is to signal "this is a 2D
+  // coordinate space," which the chart had nothing left to convey once the
+  // loading-vector arrows were removed.
+  svg.appendChild(svgEl("line", { x1: plotX1, y1: plotY1, x2: plotX1, y2: plotY2, stroke: "var(--color-ink-faint)", "stroke-width": 0.75, opacity: 0.5 }));
+  svg.appendChild(svgEl("line", { x1: plotX1, y1: plotY2, x2: plotX2, y2: plotY2, stroke: "var(--color-ink-faint)", "stroke-width": 0.75, opacity: 0.5 }));
+  const xAxisLabel = svgEl("text", { x: (plotX1 + plotX2) / 2, y: plotY2 + 16, "text-anchor": "middle", "font-size": 9, fill: "var(--color-ink-faint)" });
+  xAxisLabel.textContent = "UMAP-1";
+  svg.appendChild(xAxisLabel);
+  const yAxisLabelY = (plotY1 + plotY2) / 2;
+  const yAxisLabel = svgEl("text", {
+    x: plotX1 - 14, y: yAxisLabelY, "text-anchor": "middle", "font-size": 9, fill: "var(--color-ink-faint)",
+    transform: `rotate(-90 ${plotX1 - 14} ${yAxisLabelY})`,
+  });
+  yAxisLabel.textContent = "UMAP-2";
+  svg.appendChild(yAxisLabel);
+
   const tooltip = document.getElementById("chart-tooltip");
+
+  // Every cluster gets a description; only clusters whose mean accuracy
+  // falls below the same threshold already coloring the dots red are
+  // "bad" enough to warrant a permanent, export-visible callout. Everything
+  // else is still fully inspectable -- just via hover, not a standing box
+  // -- so the chart isn't maximalist by default while nothing is hidden.
+  const clusterGroups = mergeClusterLabels(clusterEmbeddingPoints(points), points, varyingKeys, tab, px, py);
+  const staticGroups = clusterGroups.filter(g => g.mean !== null && g.mean < tab.umapColorThreshold);
+  const hoverGroups = clusterGroups.filter(g => !staticGroups.includes(g));
+
+  // Hover-only regions are drawn before the point dots so a dot directly
+  // under the cursor still wins (SVG hit-testing favors the topmost
+  // element); the broader region only catches hover elsewhere in the
+  // cluster's footprint. A padded bounding ellipse, not a precise convex
+  // hull -- consistent with this file's existing "lightweight heuristic"
+  // clustering approach, and good enough to be discoverable.
+  for (const group of hoverGroups) {
+    const gx = group.points.map(p => px(p.x)), gy = group.points.map(p => py(p.y));
+    const pad = 14;
+    const x1 = Math.min(...gx) - pad, x2 = Math.max(...gx) + pad;
+    const y1 = Math.min(...gy) - pad, y2 = Math.max(...gy) + pad;
+    const region = svgEl("ellipse", {
+      cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: (x2 - x1) / 2, ry: (y2 - y1) / 2,
+      fill: "none", stroke: "var(--color-ink-faint)", "stroke-width": 0.75,
+      "stroke-dasharray": "3,3", opacity: 0.4, "pointer-events": "all",
+    });
+    region.addEventListener("mousemove", e => {
+      tooltip.style.display = "block";
+      tooltip.style.left = `${e.clientX + 12}px`;
+      tooltip.style.top = `${e.clientY + 12}px`;
+      tooltip.textContent = group.lines.join("\n");
+    });
+    region.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    svg.appendChild(region);
+  }
+
   for (const p of points) {
     const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
@@ -2714,18 +2785,22 @@ async function renderUmapPanel(tab) {
     svg.appendChild(dot);
   }
 
-  for (const group of mergeClusterLabels(clusterEmbeddingPoints(points), points, varyingKeys, tab, px, py)) {
+  // Static callouts dock at the nearest side margin (left if the cluster
+  // sits left of plot center, right otherwise), vertically level with the
+  // cluster itself -- an annotated-scatterplot layout, not a label pinned
+  // on top of the data. Always connected back to every cluster it
+  // represents with a leader line, since by design it's now always
+  // spatially separated from its cluster.
+  for (const group of staticGroups) {
     const { w, h, lineH } = estimateCalloutBox(group.lines);
-    const placed = placeLabel(w, h, group.idealX, group.idealY, placedLabelBoxes, plotBounds);
-    const displaced = Math.hypot(placed.x - group.idealX, placed.y - group.idealY) > 2;
-    const multi = group.centroids.length > 1; // merged duplicate-text group -- always show which clusters it covers
-    if (multi || displaced) {
-      for (const c of group.centroids) {
-        svg.appendChild(svgEl("line", {
-          x1: c.x, y1: c.y, x2: placed.x, y2: placed.y, stroke: "var(--color-ink-faint)",
-          "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.5,
-        }));
-      }
+    const dockLeft = group.idealX < plotCx;
+    const dockX = dockLeft ? (PAD + w / 2) : (W - PAD - w / 2);
+    const placed = placeLabel(w, h, dockX, group.idealY, placedLabelBoxes, plotBounds);
+    for (const c of group.centroids) {
+      svg.appendChild(svgEl("line", {
+        x1: c.x, y1: c.y, x2: placed.x, y2: placed.y, stroke: "var(--color-ink-faint)",
+        "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.5,
+      }));
     }
     // Boxed callout, not bare floating text -- legible against dots/gridlines
     // regardless of how dense the point cloud underneath it is.
@@ -2760,7 +2835,7 @@ async function renderUmapPanel(tab) {
   svg.appendChild(legendCaption);
 
   const caption = svgEl("text", { x: W / 2, y: footY + 42, "text-anchor": "middle", "font-size": 8.5, fill: "var(--color-ink-faint)" });
-  caption.textContent = `${points.length} cases · position: UMAP over defect severity · boxes: cluster composition + accuracy vs. run average`;
+  caption.textContent = `${points.length} cases · boxed labels: clusters below the accuracy threshold · hover any point or dashed region for details`;
   svg.appendChild(caption);
 
   card.appendChild(svg);
