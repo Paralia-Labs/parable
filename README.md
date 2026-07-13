@@ -268,13 +268,13 @@ its own defect severities (rotation, translation, scale, decimation, holes, dupl
 similar-defect cases sit near each other, colored on a continuous gradient centered on the accuracy
 threshold (red = well below it, yellow = right at it, green = comfortably above) — do certain
 *combinations* of defects tend to co-occur and cluster into recognizable failure modes, structure a
-per-perturbation ranking can't show. Thin arrows on the chart show which direction each defect trends
-toward within the embedding's own geometry (structural, not itself an accuracy measure — that's the
-ranking above), and clusters carry a short label (e.g. "high rotation, low noise") describing what
-distinguishes them, with duplicate-text labels from separate clusters merged and every label routed
-around collisions with the others rather than stacking illegibly — hover any point for its exact values.
-Drag the threshold slider to see the acceptance boundary move live. Download either chart as SVG or PNG
-and its title, legend, and labels all travel with it — it's not just a picture of dots. For a
+per-perturbation ranking can't show. Each cluster carries a boxed, two-line callout: a composition
+line (e.g. "high rotation, low noise") describing what distinguishes it, and an accuracy line (e.g.
+"71% avg accuracy, 19pts below run avg") answering *why* that cluster is more red or green than the
+rest of the run — both are stated directly rather than left to eyeball from dot color. Hover any
+point for its exact values. Drag the threshold slider to see the acceptance boundary move live.
+Download either chart as SVG or PNG and its title, legend, and labels all travel with it — it's not
+just a picture of dots. For a
 perturbation's full dose-response curve rather than a single run's correlation, or to drill into one
 specific failing case, use the severity-curve panel (sweep runs) or a case's own detail view.
 
