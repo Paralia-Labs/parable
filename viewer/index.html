@@ -607,15 +607,21 @@
       <div id="umap-panel" hidden>
         <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Defect similarity (UMAP)</h3>
         <div class="rail-note" style="margin-bottom:8px;">
-          One point per case, positioned by UMAP dimensionality reduction over its defect severities
-          (rotation, translation, scale, decimation, holes, duplicates, noise) — cases with similar
-          defects sit near each other, clusters reveal structure parallel axes can't show at a glance.
-          The thin arrows show which direction each defect trends toward; italic labels summarize what
-          distinguishes a cluster. Color fades from red (unacceptable) through yellow (at the threshold
-          below) to green (accurate) — <code>dr_accuracy_pct</code> where available, falling back to
-          the same pass/near/fail classification used in the case grid otherwise (e.g. rotation/
-          translation-only cases, which score by origin/axis error instead). Hover a point for its
-          exact values; the chart's title, legend, and labels are baked into SVG/PNG downloads too.
+          Two views, read top to bottom. <strong>Impact on accuracy</strong> ranks each varying
+          perturbation by how strongly it correlates with case outcome — <code>dr_accuracy_pct</code>
+          where available, falling back to the same pass/near/fail classification used in the case
+          grid otherwise (e.g. rotation/translation-only cases, which score by origin/axis error
+          instead) — read this first for which perturbations are causing the most error and which are
+          safest. <strong>Defect similarity (UMAP)</strong> below places one point per case by its
+          combined defect profile (rotation, translation, scale, decimation, holes, duplicates, noise)
+          — cases with similar defects sit near each other — and answers a different question: whether
+          certain <em>combinations</em> of defects tend to co-occur and cluster into recognizable
+          failure modes, structure a per-perturbation ranking can't show. The thin arrows there show
+          which direction each defect trends toward within the embedding's own geometry (a structural
+          summary, not itself a measure of accuracy impact); italic labels summarize what distinguishes
+          a cluster. Color still fades from red (unacceptable) through yellow (at the threshold below)
+          to green (accurate). Hover a point for its exact values; every title, legend, and label here
+          is baked into SVG/PNG downloads too.
         </div>
         <div class="umap-threshold-row">
           <label for="umap-threshold-slider">Accuracy threshold</label>
@@ -2330,14 +2336,68 @@ function pearsonCorrelation(xs, ys) {
   return denom > 1e-9 ? num / denom : 0;
 }
 
+// Hand-rolled greedy label placement -- this project has zero npm
+// dependencies by design (CDN ES module imports only, see CLAUDE.md), so no
+// d3-labeler/d3-force. Every floating text label on this chart's canvas
+// (loading-vector arrow labels, cluster labels) goes through placeLabel so
+// the two independent annotation systems avoid each other, not just
+// themselves -- pass the same `placedBoxes` array to both and they compose.
+// Never drops a label: if no fully free slot exists within the search
+// radius, it takes the least-overlapping spot, since a slightly-crowded
+// label beats a silently missing one.
+const LABEL_FONT_SIZE = 9;
+
+// The whole page (and this chart's own exported-SVG font-family, see
+// resolveSvgColors below) is monospace (JetBrains Mono / ui-monospace
+// stack) -- a character-count estimate is accurate enough for spacing math
+// without a canvas measureText round-trip.
+function estimateLabelBox(text, x, y, fontSize = LABEL_FONT_SIZE) {
+  const w = text.length * fontSize * 0.62, h = fontSize * 1.15;
+  return { x1: x - w / 2, x2: x + w / 2, y1: y - h / 2, y2: y + h / 2, w, h };
+}
+
+function boxesOverlap(a, b, pad = 2) {
+  return !(a.x2 + pad < b.x1 || b.x2 + pad < a.x1 || a.y2 + pad < b.y1 || b.y2 + pad < a.y1);
+}
+
+// Try the ideal spot first, then rings of 8 candidates at increasing radius
+// around it, taking the first fully-free slot that stays inside `bounds`
+// (or, failing that, the least-overlapping candidate found). Mutates
+// `placedBoxes` with whichever box was chosen so the next call routes
+// around it too.
+function placeLabel(text, idealX, idealY, placedBoxes, bounds, fontSize = LABEL_FONT_SIZE) {
+  const step = fontSize * 1.3, maxRadius = step * 6;
+  const candidates = [{ x: idealX, y: idealY }];
+  for (let r = step; r <= maxRadius; r += step) {
+    for (let a = 0; a < 8; a++) {
+      const theta = (a / 8) * 2 * Math.PI;
+      candidates.push({ x: idealX + r * Math.cos(theta), y: idealY + r * Math.sin(theta) });
+    }
+  }
+  let best = null, bestOverlaps = Infinity;
+  for (const c of candidates) {
+    const box = estimateLabelBox(text, c.x, c.y, fontSize);
+    if (box.x1 < bounds.x1 || box.x2 > bounds.x2 || box.y1 < bounds.y1 || box.y2 > bounds.y2) continue;
+    const overlaps = placedBoxes.reduce((n, p) => n + (boxesOverlap(box, p) ? 1 : 0), 0);
+    if (overlaps === 0) { best = { x: c.x, y: c.y, box }; break; }
+    if (overlaps < bestOverlaps) { bestOverlaps = overlaps; best = { x: c.x, y: c.y, box }; }
+  }
+  if (!best) best = { x: idealX, y: idealY, box: estimateLabelBox(text, idealX, idealY, fontSize) };
+  placedBoxes.push(best.box);
+  return best;
+}
+
 // Standard "supplementary-variable" biplot technique: for each varying
 // severity dimension, correlate its raw value with the embedding's own x
 // and y coordinates across all cases, then draw a short arrow from the
 // plot's center in that direction. Doesn't claim UMAP is linear -- it's a
 // post-hoc summary of which direction each dimension trends toward, which
 // is the closest thing to an axis label a nonlinear embedding can honestly
-// offer.
-function drawLoadingVectors(svg, points, varyingKeys, cx, cy, arrowLen) {
+// offer. This is a *structural* summary of the embedding's own geometry,
+// not a measure of impact on accuracy -- that direct answer now lives in
+// the "Impact on accuracy" ranking chart instead (computeAccuracyImpact),
+// so these labels don't have to double as both.
+function drawLoadingVectors(svg, points, varyingKeys, cx, cy, arrowLen, placedBoxes, bounds) {
   const embX = points.map(p => p.x), embY = points.map(p => p.y);
   for (const key of varyingKeys) {
     const vals = points.map(p => severityValue(p.case, key));
@@ -2348,11 +2408,22 @@ function drawLoadingVectors(svg, points, varyingKeys, cx, cy, arrowLen) {
     const dx = (corrX / mag) * arrowLen, dy = -(corrY / mag) * arrowLen; // -corrY: py() flips y, keep arrows visually consistent with where points actually are
     const x2 = cx + dx, y2 = cy + dy;
     svg.appendChild(svgEl("line", { x1: cx, y1: cy, x2, y2, stroke: "var(--color-ink-faint)", "stroke-width": 1, opacity: 0.6 }));
+
+    const text = SEVERITY_LABELS[key].label;
+    const halfW = estimateLabelBox(text, 0, 0).w / 2;
+    const idealX = x2 + Math.sign(dx || 1) * (halfW + 4);
+    const placed = placeLabel(text, idealX, y2, placedBoxes, bounds);
+    if (Math.hypot(placed.x - idealX, placed.y - y2) > 2) {
+      svg.appendChild(svgEl("line", {
+        x1: x2, y1: y2, x2: placed.x, y2: placed.y, stroke: "var(--color-ink-faint)",
+        "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.6,
+      }));
+    }
     const label = svgEl("text", {
-      x: x2 + Math.sign(dx) * 4, y: y2, "font-size": 9, fill: "var(--color-ink-faint)",
-      "text-anchor": dx >= 0 ? "start" : "end", "dominant-baseline": "middle",
+      x: placed.x, y: placed.y, "font-size": LABEL_FONT_SIZE, fill: "var(--color-ink-faint)",
+      "text-anchor": "middle", "dominant-baseline": "middle",
     });
-    label.textContent = SEVERITY_LABELS[key].label;
+    label.textContent = text;
     svg.appendChild(label);
   }
 }
@@ -2415,6 +2486,143 @@ function describeCluster(clusterPoints, allPoints, varyingKeys) {
   return parts.slice(0, 2).map(p => `${p.z > 0 ? "high" : "low"} ${SEVERITY_LABELS[p.key].label}`).join(", ");
 }
 
+// describeCluster runs independently per cluster with no knowledge of its
+// siblings, so two different DBSCAN clusters can easily produce identical
+// text (e.g. two separate blobs both landing on "high rotation, low
+// noise"). Group clusters by identical description so duplicate text
+// collapses into one label with a leader line to every cluster it
+// represents, instead of several copies of the same words stacking on
+// screen. Nothing is capped or dropped here -- every real cluster stays
+// represented, just not with its own redundant copy of shared text.
+function mergeClusterLabels(clusters, points, varyingKeys, px, py) {
+  const groups = new Map();
+  for (const cluster of clusters) {
+    const desc = describeCluster(cluster, points, varyingKeys);
+    if (!desc) continue;
+    if (!groups.has(desc)) groups.set(desc, []);
+    groups.get(desc).push(cluster);
+  }
+  return [...groups.entries()].map(([text, memberClusters]) => {
+    const centroids = memberClusters.map(cluster => ({
+      x: cluster.reduce((a, p) => a + px(p.x), 0) / cluster.length,
+      y: cluster.reduce((a, p) => a + py(p.y), 0) / cluster.length,
+    }));
+    const largest = memberClusters.reduce((a, b) => (b.length > a.length ? b : a));
+    const anchorIdx = memberClusters.indexOf(largest);
+    return { text, idealX: centroids[anchorIdx].x, idealY: centroids[anchorIdx].y - 10, centroids };
+  });
+}
+
+// One flat "how good was this case" scalar per point, mirroring
+// umapColorFor's exact dr_accuracy_pct-first / pass-fail-fallback
+// precedence -- reused here (not re-derived) so the ranking below answers
+// the same question the dot color already visually implies, just made
+// explicit and ranked instead of left for the eye to infer.
+function outcomeScalar(tab, c) {
+  if (c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined) return c.dr_accuracy_pct;
+  const status = classifyStatus(c, tab.thresholds, tab.runMeta);
+  if (status === "pass") return 100;
+  if (status === "near") return 50;
+  if (status === "fail") return 0;
+  return null; // stub -- no real score, excluded rather than guessed
+}
+
+// The direct answer to "which perturbations are causing the most error,
+// which are safest" -- correlates each varying severity dimension with
+// case outcome, ranked by |r|, so a viewer doesn't have to infer impact
+// indirectly from arrow direction vs. dot color. Requires at least
+// UMAP_MIN_CASES cases with a usable outcome; a dimension with no variance
+// in the scored subset is omitted rather than shown with a meaningless r.
+function computeAccuracyImpact(tab, points, varyingKeys) {
+  const scored = points
+    .map(p => ({ case: p.case, outcome: outcomeScalar(tab, p.case) }))
+    .filter(p => p.outcome !== null);
+  if (scored.length < UMAP_MIN_CASES) return [];
+  const outcomes = scored.map(p => p.outcome);
+  return varyingKeys
+    .map(key => {
+      const vals = scored.map(p => severityValue(p.case, key));
+      if (Math.min(...vals) === Math.max(...vals)) return null;
+      return { key, r: pearsonCorrelation(vals, outcomes), n: scored.length };
+    })
+    .filter(Boolean)
+    .sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
+}
+
+// Small ranked bar chart, own cs-card + SVG/PNG export, same pattern as
+// renderUmapPanel/renderSeverityPanel. This is the panel's primary read --
+// placed above the UMAP scatter in the DOM -- since it answers "which
+// perturbation matters" directly rather than requiring the scatter's
+// structural arrows to be cross-referenced against dot color.
+function renderImpactRankingChart(tab, points, varyingKeys) {
+  const impact = computeAccuracyImpact(tab, points, varyingKeys);
+  if (!impact.length) return null;
+
+  const W = 560, ROW_H = 22, TITLE_H = 26, PAD_TOP = 10, PAD_BOTTOM = 30;
+  const H = TITLE_H + PAD_TOP + impact.length * ROW_H + PAD_BOTTOM;
+  const labelW = 112, barAreaX = labelW + 8, barAreaW = W - barAreaX - 64, barCx = barAreaX + barAreaW / 2;
+  const maxAbsR = Math.max(...impact.map(d => Math.abs(d.r)), 0.1);
+
+  const card = document.createElement("div");
+  card.className = "cs-card";
+  const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
+
+  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-ink)" });
+  title.textContent = `Impact on accuracy — ${tab.runId}`;
+  svg.appendChild(title);
+
+  const rowsTop = TITLE_H + PAD_TOP;
+  svg.appendChild(svgEl("line", {
+    x1: barCx, y1: rowsTop, x2: barCx, y2: rowsTop + impact.length * ROW_H,
+    stroke: "var(--color-ink-faint)", "stroke-width": 1, opacity: 0.4,
+  }));
+
+  impact.forEach((d, i) => {
+    const y = rowsTop + i * ROW_H + ROW_H / 2;
+    const label = svgEl("text", {
+      x: labelW, y, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 10, fill: "var(--color-ink)",
+    });
+    label.textContent = SEVERITY_LABELS[d.key].label;
+    svg.appendChild(label);
+
+    const barLen = (Math.abs(d.r) / maxAbsR) * (barAreaW / 2 - 4);
+    const dangerous = d.r < 0; // more of this defect -> lower accuracy
+    const barX = dangerous ? barCx - barLen : barCx;
+    svg.appendChild(svgEl("rect", {
+      x: barX, y: y - 6, width: barLen, height: 12, rx: 2,
+      fill: dangerous ? "var(--color-fail)" : "var(--color-ok)", opacity: 0.75,
+    }));
+
+    const valueLabel = svgEl("text", {
+      x: dangerous ? barCx - barLen - 6 : barCx + barLen + 6, y, "dominant-baseline": "middle",
+      "text-anchor": dangerous ? "end" : "start", "font-size": 9, fill: "var(--color-ink-faint)",
+    });
+    valueLabel.textContent = `r = ${d.r.toFixed(2)}`;
+    svg.appendChild(valueLabel);
+  });
+
+  const caption = svgEl("text", { x: W / 2, y: H - 10, "text-anchor": "middle", "font-size": 8.5, fill: "var(--color-ink-faint)" });
+  caption.textContent = `${impact[0].n} scored cases · red = more of this defect correlates with lower accuracy, green = no clear harm · sorted by |r|`;
+  svg.appendChild(caption);
+
+  card.appendChild(svg);
+  const btnRow = document.createElement("div");
+  btnRow.className = "chip-row";
+  for (const [label, fn] of [
+    ["SVG", () => downloadSvgAsFile(svg, `impact-${tab.runId}.svg`)],
+    ["PNG", () => downloadSvgAsPng(svg, `impact-${tab.runId}.png`)],
+  ]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cs-btn cs-btn--ghost";
+    btn.textContent = label;
+    btn.addEventListener("click", fn);
+    btnRow.appendChild(btn);
+  }
+  card.appendChild(btnRow);
+  return card;
+}
+
 async function renderUmapPanel(tab) {
   const container = document.getElementById("umap-scatter");
   if (!tab.umapEmbedding) container.innerHTML = `<div class="empty-note">Computing embedding…</div>`;
@@ -2438,6 +2646,12 @@ async function renderUmapPanel(tab) {
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
 
+  // Impact-on-accuracy ranking renders first (if scoreable) -- it's the
+  // direct answer to "which perturbation matters," so it reads before the
+  // more exploratory structural scatter below.
+  const impactCard = renderImpactRankingChart(tab, points, varyingKeys);
+  if (impactCard) container.appendChild(impactCard);
+
   // Three vertical bands in one SVG -- title / plot+arrows+cluster labels /
   // legend+caption -- so the exported file is self-explanatory on its own,
   // with no separate on-screen-vs-export representation to keep in sync.
@@ -2449,6 +2663,12 @@ async function renderUmapPanel(tab) {
   const xCenter = (xMin + xMax) / 2, yCenter = (yMin + yMax) / 2;
   const px = v => plotCx + (v - xCenter) * scale;
   const py = v => plotCy - (v - yCenter) * scale; // flip: higher embedding-y renders higher on screen
+  // Shared collision-avoidance state -- loading-vector arrow labels place
+  // first (below), then cluster labels route around them too, by both
+  // reading/writing this same array. Kept within PAD of the plot edges so
+  // no displaced label runs into the title or legend bands.
+  const placedLabelBoxes = [];
+  const plotBounds = { x1: PAD, x2: W - PAD, y1: TITLE_H + PAD, y2: TITLE_H + PLOT_H - PAD };
 
   const card = document.createElement("div");
   card.className = "cs-card";
@@ -2458,7 +2678,9 @@ async function renderUmapPanel(tab) {
   title.textContent = `Defect similarity (UMAP) — ${tab.runId}`;
   svg.appendChild(title);
 
-  if (varyingKeys.length) drawLoadingVectors(svg, points, varyingKeys, plotCx, plotCy, Math.min(PLOT_H, W) / 2 - PAD - 10);
+  if (varyingKeys.length) {
+    drawLoadingVectors(svg, points, varyingKeys, plotCx, plotCy, Math.min(PLOT_H, W) / 2 - PAD - 10, placedLabelBoxes, plotBounds);
+  }
 
   const tooltip = document.getElementById("chart-tooltip");
   for (const p of points) {
@@ -2485,15 +2707,22 @@ async function renderUmapPanel(tab) {
     svg.appendChild(dot);
   }
 
-  for (const cluster of clusterEmbeddingPoints(points)) {
-    const desc = describeCluster(cluster, points, varyingKeys);
-    if (!desc) continue;
-    const cx = cluster.reduce((a, p) => a + px(p.x), 0) / cluster.length;
-    const cy = cluster.reduce((a, p) => a + py(p.y), 0) / cluster.length;
+  for (const group of mergeClusterLabels(clusterEmbeddingPoints(points), points, varyingKeys, px, py)) {
+    const placed = placeLabel(group.text, group.idealX, group.idealY, placedLabelBoxes, plotBounds);
+    const displaced = Math.hypot(placed.x - group.idealX, placed.y - group.idealY) > 2;
+    const multi = group.centroids.length > 1; // merged duplicate-text group -- always show which clusters it covers
+    if (multi || displaced) {
+      for (const c of group.centroids) {
+        svg.appendChild(svgEl("line", {
+          x1: c.x, y1: c.y, x2: placed.x, y2: placed.y, stroke: "var(--color-ink-faint)",
+          "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.5,
+        }));
+      }
+    }
     const label = svgEl("text", {
-      x: cx, y: cy - 10, "text-anchor": "middle", "font-size": 9, fill: "var(--color-ink-faint)", "font-style": "italic",
+      x: placed.x, y: placed.y, "text-anchor": "middle", "font-size": LABEL_FONT_SIZE, fill: "var(--color-ink-faint)", "font-style": "italic",
     });
-    label.textContent = desc;
+    label.textContent = group.text;
     svg.appendChild(label);
   }
 
@@ -2512,7 +2741,7 @@ async function renderUmapPanel(tab) {
   svg.appendChild(legendCaption);
 
   const caption = svgEl("text", { x: W / 2, y: footY + 42, "text-anchor": "middle", "font-size": 8.5, fill: "var(--color-ink-faint)" });
-  caption.textContent = `${points.length} cases · position: UMAP over defect severity · arrows: correlation with each severity dimension`;
+  caption.textContent = `${points.length} cases · position: UMAP over defect severity · arrows: correlation with the embedding's own layout, not accuracy`;
   svg.appendChild(caption);
 
   card.appendChild(svg);

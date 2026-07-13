@@ -255,17 +255,28 @@ just sweeps, so `aggregate.json`'s `cases` list (and the UMAP chart it feeds) sh
 too, not only a sweep. This is the tool's primary intended use for finding out where `paradigm` breaks:
 **run a plain, `mode="api"` batch with several perturbations enabled** — each case independently draws
 its own random severity for every enabled perturbation at once, a fully-combined, realistic-damage
-specimen — and open the run's Defect Similarity panel. Each case is one point, positioned by UMAP
-dimensionality reduction over its own defect severities (rotation, translation, scale, decimation, holes,
-duplicates, noise) so similar-defect cases sit near each other, colored on a continuous gradient centered
-on the accuracy threshold (red = well below it, yellow = right at it, green = comfortably above) — the
-holistic "which generated cases stayed valid and which didn't" picture. Thin arrows on the chart show
-which direction each defect trends toward, and clusters carry a short label (e.g. "high rotation, low
-noise") describing what distinguishes them — hover any point for its exact values. Drag the threshold
-slider to see the acceptance boundary move live. Download the chart as SVG or PNG and the title, legend,
-arrows, and cluster labels all travel with it — it's not just a picture of dots. For *which* perturbation
-or value caused a specific failure, drill into the severity-curve panel (sweep runs) or a case's own
-detail view — this chart is deliberately a summary, not a diagnosis.
+specimen — and open the run's Defect Similarity panel.
+
+The panel is two views, read top to bottom. **Impact on accuracy** ranks each varying perturbation by
+how strongly it correlates with case outcome — the direct answer to *which* perturbation or value is
+causing the most error and which are safest, for any run type, not just sweeps. This closes a real gap:
+the severity-curve panel (dose-response curves) only renders for sweep runs, so a combined/plain run —
+arguably the more realistic case — previously had no chart-level answer to "which perturbation matters
+most" at all, only an indirect inference from the UMAP scatter below. **Defect similarity (UMAP)**
+answers a different question. Each case is one point, positioned by UMAP dimensionality reduction over
+its own defect severities (rotation, translation, scale, decimation, holes, duplicates, noise) so
+similar-defect cases sit near each other, colored on a continuous gradient centered on the accuracy
+threshold (red = well below it, yellow = right at it, green = comfortably above) — do certain
+*combinations* of defects tend to co-occur and cluster into recognizable failure modes, structure a
+per-perturbation ranking can't show. Thin arrows on the chart show which direction each defect trends
+toward within the embedding's own geometry (structural, not itself an accuracy measure — that's the
+ranking above), and clusters carry a short label (e.g. "high rotation, low noise") describing what
+distinguishes them, with duplicate-text labels from separate clusters merged and every label routed
+around collisions with the others rather than stacking illegibly — hover any point for its exact values.
+Drag the threshold slider to see the acceptance boundary move live. Download either chart as SVG or PNG
+and its title, legend, and labels all travel with it — it's not just a picture of dots. For a
+perturbation's full dose-response curve rather than a single run's correlation, or to drill into one
+specific failing case, use the severity-curve panel (sweep runs) or a case's own detail view.
 
 Note: each case's underlying synthetic-limb anatomy (`shape_pca_coefficients`) is recorded too, but is
 *not* part of this chart's position — mixed in, it swamped the actual defect signal (anatomy alone
