@@ -272,10 +272,14 @@ automatically when you switch to sweep mode; the CLI's `SweepConfig.paradigm` de
 trustworthy per-severity numbers matter more here than raw speed, unlike a plain run's fast `"pysdf"`
 default, so a sweep isn't directly time-comparable case-for-case with a same-sized plain run. Total case
 count for a sweep is `(enabled perturbations) × Resolution × Replicates` — the Generate form's live
-estimate computes this for you. With the grid-free `"handrolled"` backend (see `paradigm/CLAUDE.md`'s
-"Architecture: grid-free evaluation", ~6.3-7.6s/invocation), the default 5×3 settings across all 8
-perturbations is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller sweeps (fewer
-perturbations enabled, or a lower Resolution/Replicates) scale down proportionally. Both the local devserver and the hosted
+estimate computes this for you. Every non-invertible perturbation's case also costs a second "baseline"
+invocation for the field-consistency check — except sibling cases sharing the same replicate slot
+(`cli.py::run_sweep`'s `baseline_cache`) reuse an already-computed baseline instead of recomputing it,
+so this roughly washes out rather than doubling cost. With the grid-free `"handrolled"` backend (see
+`paradigm/CLAUDE.md`'s "Architecture: grid-free evaluation", ~6.3-7.6s/invocation), the default 5×3
+settings across all 8 perturbations is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller
+sweeps (fewer perturbations enabled, or a lower Resolution/Replicates) scale down proportionally. Both
+the local devserver and the hosted
 service run every generation (plain or sweep) through one shared, single-worker queue, so a sweep
 occupies that worker for its full duration — a queued sweep will hold up anyone else's plain run behind
 it until it finishes.

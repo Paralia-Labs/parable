@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 from pathlib import Path
 import numpy as np
 import yaml
@@ -49,6 +50,7 @@ def _run_one_case(
     mesh_duplicate_faces_seed: int,
     cfg,
     case_index: int = 0,
+    baseline_cache: dict[tuple[int, int, int], dict] | None = None,
 ) -> dict:
     pose_rng = np.random.default_rng(pose_seed)
     scale_rng = np.random.default_rng(scale_seed)
@@ -155,16 +157,43 @@ def _run_one_case(
             # `scaled` is what isolates exactly the non-invertible defects'
             # effect on the field. See parable/CLAUDE.md's "Validation
             # metrics -- implemented".
+            #
+            # `scaled` depends only on shape_seed/pose_seed/scale_seed (and
+            # the pose/scale perturbation config, unchanged across one
+            # perturbation's whole sweep) -- so for a sweep, sibling cases at
+            # the same seed_index (sweep_config.py's blocked/paired seeding)
+            # produce a byte-identical `scaled` mesh and therefore a
+            # byte-identical baseline result. baseline_cache, when given,
+            # lets those siblings skip the second run_paradigm call entirely
+            # -- the expensive part -- and just copy the already-computed
+            # heatmap.json into their own expected path instead.
             baseline_case_id = f"{case_id}_baseline"
-            baseline_result = run_paradigm(
-                mesh=scaled, case_id=baseline_case_id, mode="api",
-                save_intermediates=True, output_dir=intermediates_dir,
-                sdf_backend=cfg.paradigm.sdf_backend,
-            )
             baseline_heatmap_path = intermediates_dir / f"{baseline_case_id}_heatmap.json"
+            seed_key = (shape_seed, pose_seed, scale_seed)
+            cached = baseline_cache.get(seed_key) if baseline_cache is not None else None
 
-            if baseline_result.success and perturbed_heatmap_path.exists() and baseline_heatmap_path.exists():
-                baseline_grid, _, _ = load_dr_grid(baseline_heatmap_path)
+            if cached is not None:
+                baseline_success = cached["success"]
+                baseline_grid = cached["grid"]
+                if baseline_success:
+                    shutil.copy2(cached["heatmap_path"], baseline_heatmap_path)
+            else:
+                baseline_result = run_paradigm(
+                    mesh=scaled, case_id=baseline_case_id, mode="api",
+                    save_intermediates=True, output_dir=intermediates_dir,
+                    sdf_backend=cfg.paradigm.sdf_backend,
+                )
+                baseline_success = baseline_result.success
+                baseline_grid = None
+                if baseline_success and baseline_heatmap_path.exists():
+                    baseline_grid, _, _ = load_dr_grid(baseline_heatmap_path)
+                if baseline_cache is not None:
+                    baseline_cache[seed_key] = {
+                        "success": baseline_success, "grid": baseline_grid,
+                        "heatmap_path": baseline_heatmap_path,
+                    }
+
+            if baseline_success and baseline_grid is not None and perturbed_heatmap_path.exists() and baseline_heatmap_path.exists():
                 perturbed_grid, _, _ = load_dr_grid(perturbed_heatmap_path)
                 field_stats, diff_grid = compute_field_metrics(
                     baseline_grid, perturbed_grid, cfg.evaluation.dr_tolerance_mm,
@@ -347,6 +376,12 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
     cases = expand_sweep(sweep)
     run_dir = sweep.output_root / sweep.run_id
     manifest_path = run_dir / "manifest.csv"
+    # Keyed by (shape_seed, pose_seed, scale_seed) -- see _run_one_case's own
+    # comment on baseline_cache. Shared across the whole sweep, not per
+    # perturbation: blocked/paired seeding reuses the same seed_index (and
+    # therefore the same seed tuple) across every perturbation's sweep at a
+    # given replicate slot, not just within one perturbation's own levels.
+    baseline_cache: dict[tuple[int, int, int], dict] = {}
 
     write_json(run_dir / "run_meta.json", {
         "run_id": sweep.run_id,
@@ -367,6 +402,7 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
                 run_dir, case.case_id, seeds["shape_seed"], seeds["pose_seed"], seeds["scale_seed"],
                 seeds["noise_seed"], seeds["decimation_seed"], seeds["mesh_hole_seed"],
                 seeds["mesh_duplicate_faces_seed"], case.run_config, case_index=i,
+                baseline_cache=baseline_cache,
             )
         except Exception as exc:
             row = {

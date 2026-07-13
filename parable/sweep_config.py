@@ -155,14 +155,25 @@ def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
     side-channel to keep in sync.
     """
     cases: list[SweepCase] = []
-    seed_index = 0
     case_num = 1
 
     for perturbation, spec in sweep.perturbations.items():
         if not spec.enabled:
             continue
         for level in spec.levels:
-            for _ in range(spec.seeds_per_level):
+            # seed_index = the replicate slot itself (0..seeds_per_level-1),
+            # NOT a running total -- this is what actually makes blocked/
+            # paired seeding happen: _seeds_for_slot(base_seed, seed_index)
+            # is a pure function, so reusing the same seed_index across every
+            # level of this perturbation (and across every other
+            # perturbation's sweep too, at the same replicate slot) gives
+            # them the identical shape_seed/pose_seed/scale_seed/etc. A
+            # previous version incremented a global counter here instead, so
+            # no two cases ever actually shared a seed -- see CLAUDE.md's
+            # "Sweep cost" section for what that broke (both the intended
+            # variance reduction and the baseline-invocation memoization
+            # this enables in cli.py::run_sweep).
+            for replicate in range(spec.seeds_per_level):
                 perturbations = _leaf_config_with_level(sweep, perturbation, level, spec.fixed_params)
                 run_cfg = RunConfig(
                     run_id=sweep.run_id, output_root=sweep.output_root, base_seed=sweep.base_seed,
@@ -170,10 +181,9 @@ def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
                     evaluation=sweep.evaluation,
                 )
                 cases.append(SweepCase(
-                    case_id=f"case_{case_num:06d}", seed_index=seed_index,
+                    case_id=f"case_{case_num:06d}", seed_index=replicate,
                     sweep_perturbation=perturbation, run_config=run_cfg,
                 ))
-                seed_index += 1
                 case_num += 1
 
     return cases
