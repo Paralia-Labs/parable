@@ -2311,15 +2311,16 @@ async function computeUmapEmbedding(tab) {
   try {
     const data = standardizeFeatures(cases.map(umapFeatureVector));
     const nNeighbors = Math.min(15, cases.length - 1);
-    // minDist raised from UMAP's own default (0.1) -- UMAP's coordinate
-    // units are arbitrary (only relative distance is meaningful, see the
-    // axis-label comment in renderUmapPanel), so a higher minDist is the
-    // correct lever for "let me actually see individual points within a
-    // cluster" rather than just enlarging the rendered canvas, which would
-    // stretch every distance uniformly and leave tight clusters just as
-    // visually tight relative to the whole plot. Starting estimate, not
-    // derived -- confirm on real data and nudge further if still too tight.
-    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.4, random: mulberry32(UMAP_SEED) });
+    // minDist/spread raised well above UMAP's own defaults (0.1/1.0) --
+    // UMAP's coordinate units are arbitrary (only relative distance is
+    // meaningful, see the axis-label comment in renderUmapPanel), so these
+    // are the correct levers for "let me actually see individual points
+    // within a cluster" rather than just enlarging the rendered canvas,
+    // which would stretch every distance uniformly and leave tight
+    // clusters just as visually tight relative to the whole plot. Starting
+    // estimates, not derived -- confirm on real data and nudge further if
+    // still too tight (raised once already, from 0.1 -- still too tight).
+    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.65, spread: 1.3, random: mulberry32(UMAP_SEED) });
     const coords = await umap.fitAsync(data);
     tab.umapEmbedding = { tooFewCases: false, points: cases.map((c, i) => ({ case: c, x: coords[i][0], y: coords[i][1] })) };
   } finally {
@@ -2690,7 +2691,7 @@ async function renderUmapPanel(tab) {
   // dock into, rather than competing with the point cloud for room.
   const W = 900, TITLE_H = 30, PLOT_H = 340, FOOT_H = 46, PAD = 24;
   const H = TITLE_H + PLOT_H + FOOT_H;
-  const PLOT_W = 420;
+  const PLOT_W = 480;
   const plotCx = W / 2, plotCy = TITLE_H + PLOT_H / 2;
   const plotX1 = plotCx - PLOT_W / 2, plotX2 = plotCx + PLOT_W / 2;
   const plotY1 = TITLE_H + PAD, plotY2 = TITLE_H + PLOT_H - PAD;
@@ -2741,15 +2742,18 @@ async function renderUmapPanel(tab) {
   // -- so the chart isn't maximalist by default while nothing is hidden.
   const clusterGroups = mergeClusterLabels(clusterEmbeddingPoints(points), points, varyingKeys, tab, px, py);
   const staticGroups = clusterGroups.filter(g => g.mean !== null && g.mean < tab.umapColorThreshold);
-  const hoverGroups = clusterGroups.filter(g => !staticGroups.includes(g));
 
-  // Hover-only regions are drawn before the point dots so a dot directly
+  // Every cluster gets the same dashed boundary ellipse -- not just
+  // hover-only ones -- so a static callout's leader line always has a
+  // visible landing zone to point at, and there's no unexplained
+  // inconsistency between clusters that happen to fall on either side of
+  // the accuracy threshold. Drawn before the point dots so a dot directly
   // under the cursor still wins (SVG hit-testing favors the topmost
   // element); the broader region only catches hover elsewhere in the
   // cluster's footprint. A padded bounding ellipse, not a precise convex
   // hull -- consistent with this file's existing "lightweight heuristic"
   // clustering approach, and good enough to be discoverable.
-  for (const group of hoverGroups) {
+  for (const group of clusterGroups) {
     const gx = group.points.map(p => px(p.x)), gy = group.points.map(p => py(p.y));
     const pad = 14;
     const x1 = Math.min(...gx) - pad, x2 = Math.max(...gx) + pad;
@@ -2757,8 +2761,17 @@ async function renderUmapPanel(tab) {
     const region = svgEl("ellipse", {
       cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: (x2 - x1) / 2, ry: (y2 - y1) / 2,
       fill: "none", stroke: "var(--color-ink-faint)", "stroke-width": 0.75,
-      "stroke-dasharray": "3,3", opacity: 0.4, "pointer-events": "all",
+      "stroke-dasharray": "3,3", opacity: 0.4,
     });
+    // Static groups already show their info permanently in the boxed
+    // callout -- a hover tooltip there would just duplicate it, so only
+    // hover-only groups get the interactive listeners (and the
+    // pointer-events needed to make an unfilled shape hit-testable).
+    if (staticGroups.includes(group)) {
+      svg.appendChild(region);
+      continue;
+    }
+    region.setAttribute("pointer-events", "all");
     region.addEventListener("mousemove", e => {
       tooltip.style.display = "block";
       tooltip.style.left = `${e.clientX + 12}px`;
@@ -2772,7 +2785,7 @@ async function renderUmapPanel(tab) {
   for (const p of points) {
     const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
-      cx: px(p.x), cy: py(p.y), r: 3, fill: rgbCss(rgb), opacity: 0.85,
+      cx: px(p.x), cy: py(p.y), r: 2.25, fill: rgbCss(rgb), opacity: 0.85,
       stroke: "var(--color-surface)", "stroke-width": 0.75,
     });
     if (accuracy !== null) dot.dataset.accuracy = accuracy;
