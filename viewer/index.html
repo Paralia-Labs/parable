@@ -2311,7 +2311,15 @@ async function computeUmapEmbedding(tab) {
   try {
     const data = standardizeFeatures(cases.map(umapFeatureVector));
     const nNeighbors = Math.min(15, cases.length - 1);
-    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.1, random: mulberry32(UMAP_SEED) });
+    // minDist raised from UMAP's own default (0.1) -- UMAP's coordinate
+    // units are arbitrary (only relative distance is meaningful, see the
+    // axis-label comment in renderUmapPanel), so a higher minDist is the
+    // correct lever for "let me actually see individual points within a
+    // cluster" rather than just enlarging the rendered canvas, which would
+    // stretch every distance uniformly and leave tight clusters just as
+    // visually tight relative to the whole plot. Starting estimate, not
+    // derived -- confirm on real data and nudge further if still too tight.
+    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.4, random: mulberry32(UMAP_SEED) });
     const coords = await umap.fitAsync(data);
     tab.umapEmbedding = { tooFewCases: false, points: cases.map((c, i) => ({ case: c, x: coords[i][0], y: coords[i][1] })) };
   } finally {
@@ -2764,7 +2772,7 @@ async function renderUmapPanel(tab) {
   for (const p of points) {
     const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
-      cx: px(p.x), cy: py(p.y), r: 4.5, fill: rgbCss(rgb), opacity: 0.85,
+      cx: px(p.x), cy: py(p.y), r: 3, fill: rgbCss(rgb), opacity: 0.85,
       stroke: "var(--color-surface)", "stroke-width": 0.75,
     });
     if (accuracy !== null) dot.dataset.accuracy = accuracy;
@@ -2785,20 +2793,44 @@ async function renderUmapPanel(tab) {
     svg.appendChild(dot);
   }
 
-  // Static callouts dock at the nearest side margin (left if the cluster
-  // sits left of plot center, right otherwise), vertically level with the
+  // Static callouts dock at the nearest side margin, using the group's own
+  // pooled points (not just its largest member) to decide left vs. right --
+  // so the box lands on the side that's genuinely correct for most of its
+  // lines, not just its biggest sub-cluster. Vertically level with the
   // cluster itself -- an annotated-scatterplot layout, not a label pinned
   // on top of the data. Always connected back to every cluster it
   // represents with a leader line, since by design it's now always
   // spatially separated from its cluster.
   for (const group of staticGroups) {
     const { w, h, lineH } = estimateCalloutBox(group.lines);
-    const dockLeft = group.idealX < plotCx;
+    const meanX = group.points.reduce((a, p) => a + px(p.x), 0) / group.points.length;
+    const dockLeft = meanX < plotCx;
     const dockX = dockLeft ? (PAD + w / 2) : (W - PAD - w / 2);
     const placed = placeLabel(w, h, dockX, group.idealY, placedLabelBoxes, plotBounds);
+    // Elbow-routed, not a single straight segment -- a direct line from
+    // centroid to a margin-docked box is nearly horizontal and spans the
+    // full plot width, guaranteeing it crosses any other cluster sitting at
+    // a similar height. Instead: leg 1 runs from the centroid straight to
+    // whichever inner-plot edge is nearer *to that centroid* (the only leg
+    // that can ever cross another cluster, and the shortest possible one);
+    // leg 2 stays entirely within the margin, where no cluster ever lives.
+    // If this particular centroid's nearer edge doesn't match the side the
+    // box is docked on (a minority member of a merged group, rare), route
+    // leg 2 via whichever margin band (top/bottom) is closer instead of
+    // cutting back across the interior.
     for (const c of group.centroids) {
-      svg.appendChild(svgEl("line", {
-        x1: c.x, y1: c.y, x2: placed.x, y2: placed.y, stroke: "var(--color-ink-faint)",
+      const edgeLeft = c.x < plotCx;
+      const edgeX = edgeLeft ? plotX1 : plotX2;
+      const pts = [[c.x, c.y], [edgeX, c.y]];
+      if (edgeLeft === dockLeft) {
+        pts.push([placed.x, placed.y]);
+      } else {
+        const bendY = Math.abs(c.y - plotY1) < Math.abs(c.y - plotY2) ? plotY1 - 10 : plotY2 + 10;
+        pts.push([edgeX, bendY], [placed.x, bendY], [placed.x, placed.y]);
+      }
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]},${p[1]}`).join(" ");
+      svg.appendChild(svgEl("path", {
+        d, fill: "none", stroke: "var(--color-ink-faint)",
         "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.5,
       }));
     }
