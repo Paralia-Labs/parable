@@ -1971,13 +1971,36 @@ function divergingDrColor(v, absMax) {
   return NEUTRAL.map((c, i) => Math.round(c + (target[i] - c) * f));
 }
 
+// Single source of truth for pass/near/fail colors: read the same
+// --color-ok/--color-warn/--color-fail custom properties the badges use
+// (content-system/06_Code/tokens/brands/paralia.json, pinned to their
+// saturated dark-theme values in both themes by the body.light override
+// above) instead of a separately hand-picked palette. `stub` has no
+// equivalent badge token with theme-invariant saturation, so it stays a
+// flat literal gray, shared here instead of duplicated per call site.
+function hexToRgb(hex) {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function getStatusColorPalette() {
+  const cs = getComputedStyle(document.body);
+  return {
+    pass: hexToRgb(cs.getPropertyValue("--color-ok").trim()),
+    near: hexToRgb(cs.getPropertyValue("--color-warn").trim()),
+    fail: hexToRgb(cs.getPropertyValue("--color-fail").trim()),
+    stub: [136, 136, 136],
+  };
+}
+
 // Continuous gradient centered on the pass/fail threshold, for the UMAP
 // chart: red at 0% -> yellow AT the threshold -> green at 100%, two
 // linear segments. Distance from the one threshold number is what the color
 // encodes -- "close to acceptable" reads as visually close to "acceptable,"
-// not a hard cliff the way a binary ring did.
-function thresholdGradientColor(value, threshold) {
-  const RED = [190, 74, 58], YELLOW = [224, 189, 62], GREEN = [46, 125, 79];
+// not a hard cliff the way a binary ring did. `palette` is resolved once by
+// the caller (getStatusColorPalette()), not re-derived per value, since this
+// runs once per case dot.
+function thresholdGradientColor(value, threshold, palette) {
+  const RED = palette.fail, YELLOW = palette.near, GREEN = palette.pass;
   if (!(threshold > 0 && threshold < 100)) {
     const t = Math.max(0, Math.min(1, value / 100));
     return RED.map((c, i) => Math.round(c + (GREEN[i] - c) * t));
@@ -2176,7 +2199,6 @@ function renderSeverityPanel(tab) {
 
 const UMAP_SEED = 1337;
 const UMAP_MIN_CASES = 4;
-const UMAP_STATUS_RGB = { pass: [46, 125, 79], near: [224, 189, 62], fail: [190, 74, 58], stub: [136, 136, 136] };
 
 const SEVERITY_LABELS = {
   rotation: { label: "rotation", unit: "°" },
@@ -2259,11 +2281,11 @@ async function computeUmapEmbedding(tab) {
   return tab.umapEmbedding;
 }
 
-function umapColorFor(tab, c) {
+function umapColorFor(tab, c, palette) {
   if (c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined) {
-    return { rgb: thresholdGradientColor(c.dr_accuracy_pct, tab.umapColorThreshold), accuracy: c.dr_accuracy_pct };
+    return { rgb: thresholdGradientColor(c.dr_accuracy_pct, tab.umapColorThreshold, palette), accuracy: c.dr_accuracy_pct };
   }
-  return { rgb: UMAP_STATUS_RGB[classifyStatus(c, tab.thresholds, tab.runMeta)], accuracy: null };
+  return { rgb: palette[classifyStatus(c, tab.thresholds, tab.runMeta)], accuracy: null };
 }
 
 function pearsonCorrelation(xs, ys) {
@@ -2380,6 +2402,7 @@ async function renderUmapPanel(tab) {
   slider.value = tab.umapColorThreshold;
   valueLabel.textContent = `${tab.umapColorThreshold}%`;
 
+  const palette = getStatusColorPalette();
   const points = embedding.points;
   const varyingKeys = varyingSeverityKeys(points.map(p => p.case));
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
@@ -2409,7 +2432,7 @@ async function renderUmapPanel(tab) {
 
   const tooltip = document.getElementById("chart-tooltip");
   for (const p of points) {
-    const { rgb, accuracy } = umapColorFor(tab, p.case);
+    const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
       cx: px(p.x), cy: py(p.y), r: 4.5, fill: rgbCss(rgb), opacity: 0.85,
       stroke: "var(--color-surface)", "stroke-width": 0.75,
@@ -2448,7 +2471,7 @@ async function renderUmapPanel(tab) {
   const gradW = 90, gradX = W / 2 - gradW / 2, gradY = footY + 12;
   const grad = svgEl("linearGradient", { id: "umap-legend-gradient", x1: "0%", x2: "100%", y1: "0%", y2: "0%" });
   for (const [offset, value] of [["0%", 0], ["50%", tab.umapColorThreshold], ["100%", 100]]) {
-    grad.appendChild(svgEl("stop", { offset, "stop-color": rgbCss(thresholdGradientColor(value, tab.umapColorThreshold)) }));
+    grad.appendChild(svgEl("stop", { offset, "stop-color": rgbCss(thresholdGradientColor(value, tab.umapColorThreshold, palette)) }));
   }
   svg.appendChild(svgEl("defs", {})).appendChild(grad);
   svg.appendChild(svgEl("rect", { x: gradX, y: gradY, width: gradW, height: 8, rx: 3, fill: "url(#umap-legend-gradient)" }));
@@ -2489,9 +2512,9 @@ async function renderUmapPanel(tab) {
     // classifyStatus-colored dots use a different threshold (tab.thresholds)
     // untouched by this slider.
     for (const el of svg.querySelectorAll("[data-accuracy]")) {
-      el.setAttribute("fill", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.umapColorThreshold)));
+      el.setAttribute("fill", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.umapColorThreshold, palette)));
     }
-    grad.children[1].setAttribute("stop-color", rgbCss(thresholdGradientColor(tab.umapColorThreshold, tab.umapColorThreshold)));
+    grad.children[1].setAttribute("stop-color", rgbCss(thresholdGradientColor(tab.umapColorThreshold, tab.umapColorThreshold, palette)));
     legendCaption.textContent = `unacceptable → threshold (${tab.umapColorThreshold}%) → acceptable · gray = no score`;
   };
 }
@@ -2669,6 +2692,12 @@ function buildGridHtmlExport(tab) {
     ? { bg: "#f5f7fa", text: "#0d1117", card: "#ffffff", thumbBg: "#e7ebf1", noThumb: "#6b7684" }
     : { bg: "#1b1e24", text: "#e8e6e0", card: "#242830", thumbBg: "#12141a", noThumb: "#888" };
 
+  // Same source of truth as the live badges and the UMAP chart
+  // (getStatusColorPalette(), reading --color-ok/--color-warn/--color-fail)
+  // instead of a separately hand-tuned hex palette -- baked in here since a
+  // standalone exported file has no access to the app's stylesheet.
+  const palette = getStatusColorPalette();
+
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${tab.runId} — case grid</title>
 <style>
@@ -2682,10 +2711,10 @@ function buildGridHtmlExport(tab) {
   .grid-export-meta { padding:8px 10px; font-size:12px; }
   .grid-export-id { font-weight:600; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; }
   .grid-export-status { font-size:10px; padding:2px 6px; border-radius:4px; background:#333; color:#fff; }
-  .grid-export-status--pass { background:#2e7d4f; }
-  .grid-export-status--near { background:#c9973e; }
-  .grid-export-status--fail { background:#a8453a; }
-  .grid-export-status--stub { background:#555; }
+  .grid-export-status--pass { background:${rgbCss(palette.pass)}; }
+  .grid-export-status--near { background:${rgbCss(palette.near)}; }
+  .grid-export-status--fail { background:${rgbCss(palette.fail)}; }
+  .grid-export-status--stub { background:${rgbCss(palette.stub)}; }
   .grid-export-metrics span { display:block; opacity:.85; }
 </style></head>
 <body>
