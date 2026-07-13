@@ -189,16 +189,16 @@
   }
   .empty-note { color: var(--color-ink-faint); font-size: 12px; }
 
-  /* ---- Severity panel + operating-envelope cluster view ---- */
+  /* ---- Severity panel + UMAP mesh-similarity view ---- */
   .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
   .severity-chart-card { padding: 0; }
   .severity-chart-title { font-size: 11px; color: var(--color-muted); padding: 10px 12px 0; }
   .severity-chart-svg { width: 100%; height: 140px; display: block; }
-  .envelope-threshold-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; }
-  .envelope-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
-  .envelope-scatter-svg { width: 100%; height: 240px; display: block; cursor: pointer; }
-  .envelope-legend { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
-  .envelope-legend .swatch { width: 60px; height: 8px; border-radius: 4px; }
+  .umap-threshold-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; }
+  .umap-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
+  .umap-scatter-svg { width: 100%; height: 360px; display: block; cursor: pointer; }
+  .umap-legend { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
+  .umap-legend .swatch { width: 60px; height: 8px; border-radius: 4px; }
 
   /* ---- Field-comparison card ---- */
   .heatmap-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
@@ -589,22 +589,23 @@
         <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Severity sweep — error vs. severity</h3>
         <div class="severity-grid" id="severity-charts"></div>
       </div>
-      <div id="envelope-panel" hidden>
-        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Operating envelope</h3>
+      <div id="umap-panel" hidden>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Mesh similarity (UMAP)</h3>
         <div class="rail-note" style="margin-bottom:8px;">
-          One line per case in this run, plotted across every perturbation that varies here — the
-          birds-eye picture of which generated cases stayed accurate and which didn't. Color fades
-          from red (unacceptable) through yellow (at the threshold below) to green (accurate) —
-          <code>dr_accuracy_pct</code> relative to synthetic ground truth. Which specific perturbation
-          or value caused a failure is easier to see in the severity-curve panel above or a case's own
-          detail view — this chart is for the overall picture, not the diagnosis.
+          One point per case, positioned by UMAP dimensionality reduction over each case's underlying
+          mesh shape (its 32 shape PCA coefficients, fixed before any perturbation) plus every defect
+          severity applied to it — points close together are similar meshes, clusters reveal structure
+          parallel axes can't show at a glance. Color fades from red (unacceptable) through yellow (at
+          the threshold below) to green (accurate) — <code>dr_accuracy_pct</code> where available,
+          falling back to the same pass/near/fail classification used in the case grid otherwise (e.g.
+          rotation/translation-only cases, which score by origin/axis error instead).
         </div>
-        <div class="envelope-threshold-row">
-          <label for="envelope-threshold-slider">Accuracy threshold</label>
-          <input type="range" id="envelope-threshold-slider" min="0" max="100" step="1" value="90">
-          <span id="envelope-threshold-value">90%</span>
+        <div class="umap-threshold-row">
+          <label for="umap-threshold-slider">Accuracy threshold</label>
+          <input type="range" id="umap-threshold-slider" min="0" max="100" step="1" value="90">
+          <span id="umap-threshold-value">90%</span>
         </div>
-        <div id="envelope-profiles"></div>
+        <div id="umap-scatter"></div>
       </div>
     </div>
 
@@ -640,6 +641,7 @@
 <script type="module">
 import * as THREE from "three";
 import { STLLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/STLLoader.js";
+import { UMAP } from "https://esm.sh/umap-js@1.3.3";
 
 /* ==========================================================================
    Backend client — isolates "local devserver" vs "hosted (proxied through
@@ -1451,7 +1453,9 @@ class RunTab {
     this.allRows = [];
     this.runMeta = { paradigm_mode: null };
     this.aggregate = null; // aggregate.json -- populated for any run once it exists; {is_sweep, perturbations, cases, thresholds}
-    this.envelopeThreshold = null; // set from aggregate.thresholds.dr_accuracy_pct on first load
+    this.umapColorThreshold = null; // set from aggregate.thresholds.dr_accuracy_pct on first load
+    this.umapEmbedding = null;      // {tooFewCases, points: [{case, x, y}]} once computed
+    this._umapComputing = false;
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
       scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
@@ -1509,11 +1513,11 @@ async function loadRunData(tab) {
     // aggregate.json now exists for every run (plain or sweep) -- write_aggregate
     // is unconditional -- so this is kept whenever the fetch succeeded, not
     // just for sweeps. is_sweep still separately gates the severity-curve
-    // panel; the operating-envelope panel is gated on whether `cases` has
-    // any entries, independent of run type.
+    // panel; the UMAP panel is gated on whether `cases` has any entries,
+    // independent of run type.
     tab.aggregate = aggregateJson || null;
-    if (tab.aggregate && tab.envelopeThreshold === null) {
-      tab.envelopeThreshold = tab.aggregate.thresholds.dr_accuracy_pct;
+    if (tab.aggregate && tab.umapColorThreshold === null) {
+      tab.umapColorThreshold = tab.aggregate.thresholds.dr_accuracy_pct;
     }
     const { headers, rows } = parseCsv(manifestText);
     tab.allRows = rows.map(cells => normalizeRow(headers, cells));
@@ -1921,13 +1925,13 @@ function renderOverview(tab) {
   renderWorstList(tab, "worst-axis", real, "axis_error_degrees", "°");
 
   const severityPanel = document.getElementById("severity-panel");
-  const envelopePanel = document.getElementById("envelope-panel");
+  const umapPanel = document.getElementById("umap-panel");
   const isSweep = !!(tab.aggregate && tab.aggregate.is_sweep);
   const hasCases = !!(tab.aggregate && tab.aggregate.cases && tab.aggregate.cases.length);
   severityPanel.hidden = !isSweep;
-  envelopePanel.hidden = !hasCases;
+  umapPanel.hidden = !hasCases;
   if (isSweep) renderSeverityPanel(tab);
-  if (hasCases) renderEnvelopePanel(tab);
+  if (hasCases) renderUmapPanel(tab);
 }
 
 /* ==========================================================================
@@ -1950,8 +1954,8 @@ function divergingDrColor(v, absMax) {
   return NEUTRAL.map((c, i) => Math.round(c + (target[i] - c) * f));
 }
 
-// Continuous gradient centered on the pass/fail threshold, for the operating-
-// envelope chart: red at 0% -> yellow AT the threshold -> green at 100%, two
+// Continuous gradient centered on the pass/fail threshold, for the UMAP
+// chart: red at 0% -> yellow AT the threshold -> green at 100%, two
 // linear segments. Distance from the one threshold number is what the color
 // encodes -- "close to acceptable" reads as visually close to "acceptable,"
 // not a hard cliff the way a binary ring did.
@@ -2127,117 +2131,144 @@ function renderSeverityPanel(tab) {
 }
 
 /* ==========================================================================
-   Operating-envelope chart (Run Overview, any run with scored cases) — a
-   single parallel-coordinates view, one line per case, one axis per
-   perturbation that actually varies in this run. This is the birds-eye,
-   holistic picture: which generated cases (fully-randomized combined-defect
-   runs, or individual marginal-sweep cases -- both are just cases) stayed
-   within the accuracy threshold and which didn't. Which specific
-   perturbation/value caused a given failure is a job for other UI layers
-   (the severity-curve panel, case detail) -- not this chart.
+   UMAP mesh-similarity chart (Run Overview, any run with cases) — one point
+   per case, positioned by UMAP dimensionality reduction over that case's
+   shape_pca_coefficients (its underlying anatomy, fixed before any
+   perturbation) plus its defect severities, so proximity means "similar
+   mesh" in the fullest sense: same-ish anatomy and same-ish defects. Color
+   is a separate channel from position — dr_accuracy_pct via the same
+   threshold gradient as before where available, falling back to the grid's
+   own pass/near/fail/stub classification where it isn't (rotation- or
+   translation-only cases score by origin/axis error instead, and a
+   mode="stub" case has no real score at all).
    ========================================================================== */
 
-// Only axes with real variance across this run's cases -- a perturbation
-// that never moved (disabled, or not part of this run) is a flat line at 0
-// on every case and carries no information, just clutter. Falls back to
-// every perturbation if somehow none vary (e.g. a single-case run).
-function envelopeAxisKeys(cases) {
-  const allKeys = SWEEP_PERTURBATIONS.map(p => p.key);
-  const varying = allKeys.filter(key => {
-    const vals = cases.map(c => c.severities[key]);
-    return Math.min(...vals) !== Math.max(...vals);
-  });
-  return varying.length ? varying : allKeys;
+const UMAP_SEED = 1337;
+const UMAP_MIN_CASES = 4;
+const UMAP_STATUS_RGB = { pass: [46, 125, 79], near: [224, 189, 62], fail: [190, 74, 58], stub: [136, 136, 136] };
+
+// Deterministic PRNG (mulberry32) fed to UMAP's `random` option -- without a
+// fixed seed, UMAP's stochastic optimization reshuffles point positions on
+// every reload, defeating "read the chart by seeing how points cluster."
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-function renderEnvelopePanel(tab) {
-  const container = document.getElementById("envelope-profiles");
+function umapFeatureVector(c) {
+  const shape = (c.shape_pca_coefficients && c.shape_pca_coefficients.length === 32) ? c.shape_pca_coefficients : new Array(32).fill(0);
+  const sev = c.severities || {};
+  return [
+    ...shape,
+    sev.rotation ?? 0, sev.translation ?? 0, c.scale_factor ?? 1, sev.mesh_decimation ?? 0,
+    sev.mesh_hole_count ?? 0, sev.mesh_hole_length ?? 0,
+    sev.mesh_duplicate_faces_count ?? 0, sev.mesh_duplicate_faces_length ?? 0,
+    sev.gaussian_surface_noise ?? 0,
+  ];
+}
+
+// z-score each dimension across all cases in the run -- shape_pca_coefficients
+// and mm/degree severities are on very different scales, and UMAP's distance
+// metric would otherwise be dominated by whichever happens to have the
+// larger raw magnitude. A dimension with no variance (e.g. a perturbation
+// disabled for the whole run) is left at 0 rather than divided by ~0.
+function standardizeFeatures(vectors) {
+  const n = vectors.length, d = vectors[0].length;
+  const means = new Array(d).fill(0), stds = new Array(d).fill(0);
+  for (const v of vectors) for (let i = 0; i < d; i++) means[i] += v[i];
+  for (let i = 0; i < d; i++) means[i] /= n;
+  for (const v of vectors) for (let i = 0; i < d; i++) stds[i] += (v[i] - means[i]) ** 2;
+  for (let i = 0; i < d; i++) stds[i] = Math.sqrt(stds[i] / n);
+  return vectors.map(v => v.map((x, i) => (stds[i] > 1e-9 ? (x - means[i]) / stds[i] : 0)));
+}
+
+async function computeUmapEmbedding(tab) {
+  if (tab.umapEmbedding || tab._umapComputing) return tab.umapEmbedding;
+  const cases = tab.aggregate.cases || [];
+  if (cases.length < UMAP_MIN_CASES) {
+    tab.umapEmbedding = { tooFewCases: true, points: [] };
+    return tab.umapEmbedding;
+  }
+  tab._umapComputing = true;
+  try {
+    const data = standardizeFeatures(cases.map(umapFeatureVector));
+    const nNeighbors = Math.min(15, cases.length - 1);
+    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.1, random: mulberry32(UMAP_SEED) });
+    const coords = await umap.fitAsync(data);
+    tab.umapEmbedding = { tooFewCases: false, points: cases.map((c, i) => ({ case: c, x: coords[i][0], y: coords[i][1] })) };
+  } finally {
+    tab._umapComputing = false;
+  }
+  return tab.umapEmbedding;
+}
+
+function umapColorFor(tab, c) {
+  if (c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined) {
+    return { rgb: thresholdGradientColor(c.dr_accuracy_pct, tab.umapColorThreshold), accuracy: c.dr_accuracy_pct };
+  }
+  return { rgb: UMAP_STATUS_RGB[classifyStatus(c, tab.thresholds, tab.runMeta)], accuracy: null };
+}
+
+async function renderUmapPanel(tab) {
+  const container = document.getElementById("umap-scatter");
+  if (!tab.umapEmbedding) container.innerHTML = `<div class="empty-note">Computing embedding…</div>`;
+  const embedding = await computeUmapEmbedding(tab);
+  if (tab !== activeTab()) return; // navigated away while this was computing
+
   container.innerHTML = "";
-  const cases = (tab.aggregate.cases || []).filter(c => c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined);
-  if (!cases.length) {
-    container.innerHTML = `<div class="empty-note">No cases with an accuracy score to plot yet.</div>`;
+  if (embedding.tooFewCases) {
+    container.innerHTML = `<div class="empty-note">Not enough cases to embed (need at least ${UMAP_MIN_CASES}).</div>`;
     return;
   }
 
-  const slider = document.getElementById("envelope-threshold-slider");
-  const valueLabel = document.getElementById("envelope-threshold-value");
-  slider.value = tab.envelopeThreshold;
-  valueLabel.textContent = `${tab.envelopeThreshold}%`;
+  const slider = document.getElementById("umap-threshold-slider");
+  const valueLabel = document.getElementById("umap-threshold-value");
+  slider.value = tab.umapColorThreshold;
+  valueLabel.textContent = `${tab.umapColorThreshold}%`;
 
-  const axisKeys = envelopeAxisKeys(cases);
-  container.appendChild(renderParallelCoordinates(tab, cases, axisKeys));
+  const points = embedding.points;
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  const xMin = Math.min(...xs), xMax = Math.max(...xs);
+  const yMin = Math.min(...ys), yMax = Math.max(...ys);
+  const W = 560, H = 360, PAD = 24;
+  const px = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
+  const py = v => H - PAD - (yMax > yMin ? (v - yMin) / (yMax - yMin) : 0.5) * (H - 2 * PAD);
 
-  const legend = document.createElement("div");
-  legend.className = "envelope-legend";
-  legend.innerHTML = `
-    <span>accuracy:</span>
-    <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(thresholdGradientColor(0, tab.envelopeThreshold))}, ${rgbCss(thresholdGradientColor(tab.envelopeThreshold, tab.envelopeThreshold))}, ${rgbCss(thresholdGradientColor(100, tab.envelopeThreshold))});"></span>
-    <span>unacceptable → threshold → acceptable</span>
-  `;
-  container.appendChild(legend);
-
-  slider.oninput = () => {
-    tab.envelopeThreshold = parseFloat(slider.value);
-    valueLabel.textContent = `${tab.envelopeThreshold}%`;
-    // Cheap restyle only -- recolor each case's line via the same threshold-
-    // centered gradient at the new value, not a full chart rebuild. (The
-    // legend swatch doesn't need updating: thresholdGradientColor(0,
-    // threshold)/(threshold,threshold)/(100,threshold) are pure red/yellow/
-    // green for any threshold value, by construction.)
-    for (const el of container.querySelectorAll("[data-accuracy]")) {
-      el.setAttribute("stroke", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.envelopeThreshold)));
-    }
-  };
-}
-
-function renderParallelCoordinates(tab, cases, perturbations) {
   const card = document.createElement("div");
   card.className = "cs-card";
-  const W = 560, H = 260, PAD = 40;
-  const svg = svgEl("svg", { class: "envelope-scatter-svg", viewBox: `0 0 ${W} ${H}`, style: "height:280px;" });
-  const axisX = i => PAD + (perturbations.length > 1 ? i / (perturbations.length - 1) : 0.5) * (W - 2 * PAD);
-  const ranges = perturbations.map(p => {
-    const vals = cases.map(c => c.severities[p]);
-    return { min: Math.min(...vals), max: Math.max(...vals) };
-  });
-  const normY = (pi, v) => {
-    const { min, max } = ranges[pi];
-    const t = max > min ? (v - min) / (max - min) : 0.5;
-    return H - PAD - t * (H - 2 * PAD);
-  };
-
-  perturbations.forEach((p, i) => {
-    svg.appendChild(svgEl("line", { x1: axisX(i), x2: axisX(i), y1: PAD, y2: H - PAD, stroke: "var(--color-rule)" }));
-    const label = svgEl("text", { x: axisX(i), y: H - PAD + 16, "text-anchor": "middle", "font-size": 10, fill: "var(--color-ink-faint)" });
-    label.textContent = p;
-    svg.appendChild(label);
-  });
+  const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
 
   const tooltip = document.getElementById("chart-tooltip");
-  for (const c of cases) {
-    const points = perturbations.map((p, i) => `${axisX(i)},${normY(i, c.severities[p])}`).join(" ");
-    const color = rgbCss(thresholdGradientColor(c.dr_accuracy_pct, tab.envelopeThreshold));
-    const line = svgEl("polyline", {
-      points, fill: "none", stroke: color, "stroke-width": 1.5, opacity: 0.85,
+  for (const p of points) {
+    const { rgb, accuracy } = umapColorFor(tab, p.case);
+    const dot = svgEl("circle", {
+      cx: px(p.x), cy: py(p.y), r: 4.5, fill: rgbCss(rgb), opacity: 0.85,
+      stroke: "var(--color-surface)", "stroke-width": 0.75,
     });
-    line.dataset.accuracy = c.dr_accuracy_pct;
-    line.addEventListener("mousemove", e => {
+    if (accuracy !== null) dot.dataset.accuracy = accuracy;
+    dot.addEventListener("mousemove", e => {
       tooltip.style.display = "block";
       tooltip.style.left = `${e.clientX + 12}px`;
       tooltip.style.top = `${e.clientY + 12}px`;
-      tooltip.textContent = `${c.case_id}: ${fmt(c.dr_accuracy_pct, 1)}% accurate`;
+      tooltip.textContent = accuracy !== null
+        ? `${p.case.case_id}: ${fmt(accuracy, 1)}% accurate`
+        : `${p.case.case_id}: ${classifyStatus(p.case, tab.thresholds, tab.runMeta)}`;
     });
-    line.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
-    line.addEventListener("click", () => navigateTo(tab.runId, "detail", c.case_id));
-    svg.appendChild(line);
+    dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    dot.addEventListener("click", () => navigateTo(tab.runId, "detail", p.case.case_id));
+    svg.appendChild(dot);
   }
   card.appendChild(svg);
 
   const btnRow = document.createElement("div");
   btnRow.className = "chip-row";
   for (const [label, fn] of [
-    ["SVG", () => downloadSvgAsFile(svg, `envelope-${tab.runId}.svg`)],
-    ["PNG", () => downloadSvgAsPng(svg, `envelope-${tab.runId}.png`)],
+    ["SVG", () => downloadSvgAsFile(svg, `umap-${tab.runId}.svg`)],
+    ["PNG", () => downloadSvgAsPng(svg, `umap-${tab.runId}.png`)],
   ]) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2247,8 +2278,28 @@ function renderParallelCoordinates(tab, cases, perturbations) {
     btnRow.appendChild(btn);
   }
   card.appendChild(btnRow);
+  container.appendChild(card);
 
-  return card;
+  const legend = document.createElement("div");
+  legend.className = "umap-legend";
+  legend.innerHTML = `
+    <span>accuracy:</span>
+    <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(thresholdGradientColor(0, tab.umapColorThreshold))}, ${rgbCss(thresholdGradientColor(tab.umapColorThreshold, tab.umapColorThreshold))}, ${rgbCss(thresholdGradientColor(100, tab.umapColorThreshold))});"></span>
+    <span>unacceptable → threshold → acceptable (gray = no accuracy score, colored by pass/near/fail instead)</span>
+  `;
+  container.appendChild(legend);
+
+  slider.oninput = () => {
+    tab.umapColorThreshold = parseFloat(slider.value);
+    valueLabel.textContent = `${tab.umapColorThreshold}%`;
+    // Cheap restyle only, same pattern as the chart this replaced -- only
+    // dots colored by the continuous dr_accuracy_pct gradient carry
+    // data-accuracy and need recoloring; classifyStatus-colored dots use a
+    // different threshold (tab.thresholds) untouched by this slider.
+    for (const el of svg.querySelectorAll("[data-accuracy]")) {
+      el.setAttribute("fill", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.umapColorThreshold)));
+    }
+  };
 }
 
 function renderFailureHistogram(real) {

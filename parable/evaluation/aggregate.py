@@ -68,6 +68,14 @@ def load_case_metrics(run_dir: Path, case_id: str) -> dict | None:
         return json.load(f)
 
 
+def load_case_ground_truth(run_dir: Path, case_id: str) -> dict | None:
+    path = run_dir / "cases" / case_id / "case.json"
+    if not path.exists():
+        return None
+    with path.open("r", encoding="utf-8") as f:
+        return json.load(f).get("ground_truth")
+
+
 def _case_severities(row: dict) -> dict[str, float]:
     """Builds a full PERTURBATION_FIELD_MAP-keyed severities dict for one
     manifest row, straight from its own recorded per-perturbation columns --
@@ -213,25 +221,37 @@ def detect_threshold_crossing(levels: list[dict], threshold: float, direction: s
     return None
 
 
-def build_cases(rows: list[dict]) -> list[dict]:
-    """Flat list of every case with a real dr_accuracy_pct -- the operating-
-    envelope chart's data source. Not grouped or filtered by run type: a
-    plain run's fully-randomized-every-perturbation case and a marginal
-    sweep's single-perturbation case are both just cases, each a point in
-    the same fixed 8-axis severity space (see _case_severities)."""
-    return [
-        {
+def build_cases(rows: list[dict], run_dir: Path) -> list[dict]:
+    """Flat list of every case -- the UMAP mesh-similarity chart's data
+    source. Not grouped or filtered by run type: a plain run's fully-
+    randomized-every-perturbation case and a marginal sweep's single-
+    perturbation case are both just cases, each a point in the same fixed
+    severity space (see _case_severities), plus its own shape_pca_coefficients
+    (the case's underlying anatomy, read from case.json -- unlike every
+    other field here, this isn't in manifest.csv). Every case gets an entry
+    regardless of whether it has a dr_accuracy_pct: chart *position* comes
+    from shape+severities alone, never from the accuracy score -- only the
+    chart's *color* needs that, and falls back to origin/axis error client-
+    side when it's absent (e.g. a rotation/translation-only marginal-sweep
+    case, or a mode="stub" case)."""
+    cases = []
+    for row in rows:
+        ground_truth = load_case_ground_truth(run_dir, row["case_id"]) or {}
+        scale_factor = row.get("scale_factor")
+        cases.append({
             "case_id": row["case_id"],
             "severities": row["severities"],
+            "scale_factor": float(scale_factor) if scale_factor not in (None, "") else None,
+            "shape_pca_coefficients": ground_truth.get("shape_pca_coefficients"),
             "dr_accuracy_pct": row.get("dr_accuracy_pct"),
             "dr_rms_mm": row.get("dr_rms_mm"),
+            "origin_error_mm": row.get("origin_error_mm"),
+            "axis_error_degrees": row.get("axis_error_degrees"),
             "success": row.get("success"),
             "cap_detected": row.get("cap_detected"),
             "failure_stage": row.get("failure_stage") or None,
-        }
-        for row in rows
-        if row.get("dr_accuracy_pct") is not None
-    ]
+        })
+    return cases
 
 
 def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -> dict:
@@ -264,7 +284,7 @@ def build_aggregate(run_dir: Path, thresholds: dict[str, float] | None = None) -
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "thresholds": thresholds,
         "perturbations": perturbations_out,
-        "cases": build_cases(rows),
+        "cases": build_cases(rows, run_dir),
     }
 
 
