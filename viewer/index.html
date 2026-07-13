@@ -246,6 +246,7 @@
     <div class="rail-section" id="controls-empty">
       <div class="rail-note">No runs open yet.</div>
       <button class="cs-btn cs-btn--primary" id="btn-new-run-empty">+ Generate a run</button>
+      <button class="cs-btn cs-btn--secondary" id="btn-upload-run-empty">Restore run (.zip)</button>
     </div>
 
     <!-- Generate-form controls -->
@@ -264,6 +265,8 @@
         Batch health for this run. Adjust pass/near-threshold cutoffs from the case grid.
       </div>
       <button class="cs-btn cs-btn--primary" id="btn-goto-grid">View case grid →</button>
+      <button class="cs-btn cs-btn--secondary" id="btn-download-run">Download run (.zip)</button>
+      <div class="rail-note" id="hydration-status" hidden></div>
     </div>
 
     <!-- Grid controls -->
@@ -333,6 +336,7 @@
       </label>
 
       <div class="grid-summary" id="grid-summary"></div>
+      <button class="cs-btn cs-btn--secondary" id="btn-download-grid-html">Download grid as HTML</button>
     </div>
 
     <!-- Detail controls -->
@@ -353,6 +357,8 @@
   </aside>
 
   <div class="tab-bar" id="run-tab-bar"></div>
+  <input type="file" accept=".zip" id="run-upload-input" hidden>
+  <div class="status-banner status-banner--failed" id="upload-error" hidden style="position:fixed;top:52px;right:12px;z-index:50;max-width:320px;"></div>
 
   <main>
     <!-- ============ Empty state (no runs open) ============ -->
@@ -714,6 +720,439 @@ function createBackendClient() {
 const backend = createBackendClient();
 
 /* ==========================================================================
+   Persistent local cache (IndexedDB) — backs all per-run file access so
+   browsing survives a page refresh and a finished run can be fully hydrated
+   in the background (see hydrateRun below), not just fetched lazily as the
+   user happens to scroll/open cases. Export reads straight out of this
+   cache; import writes straight into it — an "imported" run is simply one
+   whose cache is pre-populated from a zip instead of from network fetches,
+   so both are read through the exact same runFile*() helpers below.
+   ========================================================================== */
+
+const CACHE_DB_NAME = "parable-cache";
+const CACHE_DB_VERSION = 1;
+let _cacheDbPromise = null;
+
+function openCacheDb() {
+  if (_cacheDbPromise) return _cacheDbPromise;
+  _cacheDbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(CACHE_DB_NAME, CACHE_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: ["runId", "path"] });
+      if (!db.objectStoreNames.contains("runs")) db.createObjectStore("runs", { keyPath: "runId" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return _cacheDbPromise;
+}
+
+function idbRequest(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idbTxDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function cachePut(runId, path, data, contentType) {
+  const db = await openCacheDb();
+  const tx = db.transaction("files", "readwrite");
+  tx.objectStore("files").put({ runId, path, data, contentType, cachedAt: Date.now() });
+  await idbTxDone(tx);
+}
+
+async function cacheGet(runId, path) {
+  const db = await openCacheDb();
+  const tx = db.transaction("files", "readonly");
+  return (await idbRequest(tx.objectStore("files").get([runId, path]))) || null;
+}
+
+async function getRunCacheStatus(runId) {
+  const db = await openCacheDb();
+  const tx = db.transaction("runs", "readonly");
+  return (await idbRequest(tx.objectStore("runs").get(runId))) || null;
+}
+
+async function putRunCacheStatus(status) {
+  const db = await openCacheDb();
+  const tx = db.transaction("runs", "readwrite");
+  tx.objectStore("runs").put(status);
+  await idbTxDone(tx);
+}
+
+async function markCaseHydrated(runId, caseId) {
+  const status = (await getRunCacheStatus(runId)) ||
+    { runId, origin: "network", caseIds: [], hydratedCaseIds: [], hydrationComplete: false };
+  if (!status.hydratedCaseIds.includes(caseId)) status.hydratedCaseIds.push(caseId);
+  await putRunCacheStatus(status);
+}
+
+/* ── cache-first per-run file access — replaces direct fetch(backend.dataUrl(...))
+   calls throughout the app. A cache hit never touches the network. A cache
+   miss on a "network"-origin run fetches once and writes through; a miss on
+   an "imported" run means the archive didn't contain that file (no server to
+   fall back to). ────────────────────────────────────────────────────────── */
+
+async function runFileArrayBuffer(tab, path) {
+  const rec = await cacheGet(tab.runId, path);
+  if (rec) return rec.data;
+  const status = await getRunCacheStatus(tab.runId);
+  if (status && status.origin === "imported") throw new Error(`404: ${path} not in imported archive`);
+  const res = await fetch(backend.dataUrl(tab.runId, path));
+  if (!res.ok) throw new Error(`${res.status}`);
+  const buf = await res.arrayBuffer();
+  cachePut(tab.runId, path, buf, res.headers.get("Content-Type") || "").catch(() => {});
+  return buf;
+}
+
+async function runFileText(tab, path) {
+  return new TextDecoder().decode(await runFileArrayBuffer(tab, path));
+}
+
+async function runFileJson(tab, path, fallback) {
+  try {
+    return JSON.parse(await runFileText(tab, path));
+  } catch (e) {
+    if (fallback !== undefined) return fallback;
+    throw e;
+  }
+}
+
+/* ── background hydration — fetches every case's files (not just visited
+   ones) into the cache above, so "download run" and revisiting after a
+   refresh are both instant instead of triggering a fetch burst. Triggered
+   automatically once a run's data has loaded successfully (see loadRunData). ── */
+
+const HYDRATE_CONCURRENCY = 6;
+
+async function hydrateOneCase(tab, caseId) {
+  await runFileArrayBuffer(tab, `cases/${caseId}/perturbed_mesh.stl`).catch(() => {});
+  const optionalPaths = [
+    `cases/${caseId}/case.json`,
+    `cases/${caseId}/metrics.json`,
+    `cases/${caseId}/paradigm_result.json`,
+    `cases/${caseId}/paradigm_intermediates/${caseId}_heatmap.json`,
+    `cases/${caseId}/paradigm_intermediates/${caseId}_baseline_heatmap.json`,
+  ];
+  await Promise.all(optionalPaths.map(p => runFileArrayBuffer(tab, p).catch(() => {})));
+}
+
+async function hydrateRun(tab, { onProgress } = {}) {
+  const caseIds = tab.allRows.map(r => r.case_id);
+  let status = await getRunCacheStatus(tab.runId);
+  if (!status) status = { runId: tab.runId, origin: "network", caseIds, hydratedCaseIds: [], hydrationComplete: false };
+  const hydratedSet = new Set(status.hydratedCaseIds);
+  const remaining = caseIds.filter(id => !hydratedSet.has(id));
+  let done = caseIds.length - remaining.length;
+  onProgress && onProgress(done, caseIds.length);
+  if (!remaining.length) {
+    if (!status.hydrationComplete) { status.hydrationComplete = true; await putRunCacheStatus(status); }
+    return;
+  }
+  let idx = 0;
+  async function worker() {
+    while (idx < remaining.length) {
+      const caseId = remaining[idx++];
+      await hydrateOneCase(tab, caseId);
+      await markCaseHydrated(tab.runId, caseId);
+      done++;
+      onProgress && onProgress(done, caseIds.length);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(HYDRATE_CONCURRENCY, remaining.length) }, worker));
+  status = (await getRunCacheStatus(tab.runId)) || status;
+  status.hydrationComplete = true;
+  await putRunCacheStatus(status);
+}
+
+function updateHydrationStatusUI(tab) {
+  const el = document.getElementById("hydration-status");
+  if (!el) return;
+  const p = tab._hydrationProgress;
+  if (!p || p.done >= p.total) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = `Caching for offline use: ${p.done}/${p.total} cases`;
+}
+
+async function maybeStartHydration(tab) {
+  if (tab._hydrating) return;
+  const status = await getRunCacheStatus(tab.runId);
+  if (status && status.hydrationComplete) return;
+  tab._hydrating = true;
+  try {
+    await hydrateRun(tab, {
+      onProgress: (done, total) => {
+        tab._hydrationProgress = { done, total };
+        if (activeTab() === tab) updateHydrationStatusUI(tab);
+      },
+    });
+  } finally {
+    tab._hydrating = false;
+  }
+}
+
+/* ── hand-rolled ZIP reader/writer (no library) — real DEFLATE via the
+   browser's built-in CompressionStream/DecompressionStream where available,
+   falling back to uncompressed "stored" entries otherwise. Produces/reads a
+   fully standard zip file, openable in any zip tool. ─────────────────────── */
+
+const HAS_COMPRESSION_STREAM = typeof CompressionStream !== "undefined" && typeof DecompressionStream !== "undefined";
+
+async function streamThrough(transformer, bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(transformer);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function deflateRaw(bytes) { return streamThrough(new CompressionStream("deflate-raw"), bytes); }
+async function inflateRaw(bytes) { return streamThrough(new DecompressionStream("deflate-raw"), bytes); }
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function dosDateTime(date) {
+  const time = ((date.getHours() & 0x1F) << 11) | ((date.getMinutes() & 0x3F) << 5) | ((date.getSeconds() >> 1) & 0x1F);
+  const dosDate = (((date.getFullYear() - 1980) & 0x7F) << 9) | (((date.getMonth() + 1) & 0xF) << 5) | (date.getDate() & 0x1F);
+  return { time, dosDate };
+}
+
+class ByteWriter {
+  constructor() { this.chunks = []; this.length = 0; }
+  writeU16(v) { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, v, true); this.chunks.push(b); this.length += 2; }
+  writeU32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); this.chunks.push(b); this.length += 4; }
+  writeBytes(u8) { this.chunks.push(u8); this.length += u8.length; }
+  toBlob(type) { return new Blob(this.chunks, { type }); }
+}
+
+async function buildZip(entries) {
+  const { time, dosDate } = dosDateTime(new Date());
+  const useDeflate = HAS_COMPRESSION_STREAM;
+  const writer = new ByteWriter();
+  const central = [];
+
+  for (const { path, data } of entries) {
+    const nameBytes = new TextEncoder().encode(path);
+    const crc = crc32(data);
+    const compressed = useDeflate ? await deflateRaw(data) : data;
+    const method = useDeflate ? 8 : 0;
+    const offset = writer.length;
+    writer.writeU32(0x04034b50);
+    writer.writeU16(20);
+    writer.writeU16(0);
+    writer.writeU16(method);
+    writer.writeU16(time);
+    writer.writeU16(dosDate);
+    writer.writeU32(crc);
+    writer.writeU32(compressed.length);
+    writer.writeU32(data.length);
+    writer.writeU16(nameBytes.length);
+    writer.writeU16(0);
+    writer.writeBytes(nameBytes);
+    writer.writeBytes(compressed);
+    central.push({ nameBytes, crc, compSize: compressed.length, rawSize: data.length, method, offset });
+  }
+
+  const centralOffset = writer.length;
+  for (const c of central) {
+    writer.writeU32(0x02014b50);
+    writer.writeU16(20);
+    writer.writeU16(20);
+    writer.writeU16(0);
+    writer.writeU16(c.method);
+    writer.writeU16(time);
+    writer.writeU16(dosDate);
+    writer.writeU32(c.crc);
+    writer.writeU32(c.compSize);
+    writer.writeU32(c.rawSize);
+    writer.writeU16(c.nameBytes.length);
+    writer.writeU16(0);
+    writer.writeU16(0);
+    writer.writeU16(0);
+    writer.writeU16(0);
+    writer.writeU32(0);
+    writer.writeU32(c.offset);
+    writer.writeBytes(c.nameBytes);
+  }
+  const centralSize = writer.length - centralOffset;
+
+  writer.writeU32(0x06054b50);
+  writer.writeU16(0);
+  writer.writeU16(0);
+  writer.writeU16(central.length);
+  writer.writeU16(central.length);
+  writer.writeU32(centralSize);
+  writer.writeU32(centralOffset);
+  writer.writeU16(0);
+
+  return writer.toBlob("application/zip");
+}
+
+async function readZip(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+
+  let eocdOffset = -1;
+  const scanFrom = Math.max(0, buf.length - 22 - 65535);
+  for (let i = buf.length - 22; i >= scanFrom; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocdOffset = i; break; }
+  }
+  if (eocdOffset === -1) throw new Error("not a valid zip file");
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const centralOffset = view.getUint32(eocdOffset + 16, true);
+
+  const entries = [];
+  let ptr = centralOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) throw new Error("corrupt zip central directory");
+    const method = view.getUint16(ptr + 10, true);
+    const compSize = view.getUint32(ptr + 20, true);
+    const rawSize = view.getUint32(ptr + 24, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const localOffset = view.getUint32(ptr + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(ptr + 46, ptr + 46 + nameLen));
+    entries.push({ name, method, compSize, rawSize, localOffset });
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+
+  const result = new Map();
+  for (const entry of entries) {
+    const lp = entry.localOffset;
+    if (view.getUint32(lp, true) !== 0x04034b50) throw new Error("corrupt zip local header");
+    const nameLen = view.getUint16(lp + 26, true);
+    const extraLen = view.getUint16(lp + 28, true);
+    const dataStart = lp + 30 + nameLen + extraLen;
+    const compData = buf.subarray(dataStart, dataStart + entry.compSize);
+    let raw;
+    if (entry.method === 0) raw = compData.slice();
+    else if (entry.method === 8) raw = await inflateRaw(compData);
+    else throw new Error(`unsupported zip compression method ${entry.method}`);
+    result.set(entry.name, raw);
+  }
+  return result;
+}
+
+/* ── export / import ─────────────────────────────────────────────────────── */
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showUploadError(msg) {
+  const el = document.getElementById("upload-error");
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  setTimeout(() => { el.hidden = true; }, 6000);
+}
+
+async function collectRunFilesForExport(tab, onProgress) {
+  await hydrateRun(tab, { onProgress }); // usually already complete from background hydration
+  const db = await openCacheDb();
+  const tx = db.transaction("files", "readonly");
+  const range = IDBKeyRange.bound([tab.runId, ""], [tab.runId, "￿"]);
+  const entries = [];
+  await new Promise((resolve, reject) => {
+    const cursorReq = tx.objectStore("files").openCursor(range);
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (cursor) { entries.push({ path: cursor.value.path, data: new Uint8Array(cursor.value.data) }); cursor.continue(); }
+      else resolve();
+    };
+    cursorReq.onerror = () => reject(cursorReq.error);
+  });
+  return entries;
+}
+
+async function exportRunArchive(tab, btn) {
+  const originalLabel = btn ? btn.textContent : null;
+  try {
+    if (btn) btn.disabled = true;
+    const entries = await collectRunFilesForExport(tab, (done, total) => {
+      if (btn && done < total) btn.textContent = `Preparing… ${done}/${total}`;
+    });
+    const blob = await buildZip(entries);
+    downloadBlob(blob, `${tab.runId}.zip`);
+  } catch (e) {
+    showUploadError(`Failed to prepare download: ${e.message || e}`);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
+  }
+}
+
+async function uniqueRunId(base) {
+  let candidate = base, n = 2;
+  while (openRuns.has(candidate) || (await getRunCacheStatus(candidate))) {
+    candidate = `${base}-${n++}`;
+  }
+  return candidate;
+}
+
+async function importRunArchive(file) {
+  const filesMap = await readZip(file);
+  if (!filesMap.has("manifest.csv")) throw new Error("not a valid parable run archive (missing manifest.csv)");
+
+  let baseRunId = file.name.replace(/\.zip$/i, "") || "imported_run";
+  const metaBytes = filesMap.get("run_meta.json");
+  if (metaBytes) {
+    try {
+      const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+      if (meta.run_id) baseRunId = meta.run_id;
+    } catch (e) { /* fall back to the zip's own filename */ }
+  }
+  const runId = await uniqueRunId(baseRunId);
+
+  const caseIdSet = new Set();
+  for (const path of filesMap.keys()) {
+    const m = path.match(/^cases\/([^/]+)\//);
+    if (m) caseIdSet.add(m[1]);
+  }
+  const CONTENT_TYPES = { ".csv": "text/csv", ".json": "application/json", ".stl": "application/octet-stream" };
+  for (const [path, data] of filesMap) {
+    const ext = path.slice(path.lastIndexOf("."));
+    const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    await cachePut(runId, path, buf, CONTENT_TYPES[ext] || "application/octet-stream");
+  }
+  await putRunCacheStatus({
+    runId, origin: "imported",
+    caseIds: [...caseIdSet], hydratedCaseIds: [...caseIdSet], hydrationComplete: true,
+  });
+
+  const tab = new RunTab(runId);
+  tab.lifecycle = "done";
+  openRuns.set(runId, tab);
+  await loadRunData(tab);
+  navigateTo(runId);
+}
+
+/* ==========================================================================
    Data load, parse, classify
    ========================================================================== */
 
@@ -825,10 +1264,8 @@ const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? "
 
 const stlLoader = new STLLoader();
 
-async function loadSTL(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`fetch failed: ${url} (${res.status})`);
-  const buf = await res.arrayBuffer();
+async function loadSTL(tab, path) {
+  const buf = await runFileArrayBuffer(tab, path);
   return stlLoader.parse(buf);
 }
 
@@ -1040,6 +1477,9 @@ class RunTab {
     this.caseId = null;
     this.visibleCaseIds = [];
     this.detailCache = new Map(); // case_id -> {case, metrics, paradigmResult} | "unavailable"
+
+    this._hydrating = false;         // background hydrateRun() in flight for this tab
+    this._hydrationProgress = null;  // {done, total} while hydrating, else null
   }
 }
 
@@ -1061,9 +1501,9 @@ function activeTab() {
 async function loadRunData(tab) {
   try {
     const [manifestText, metaJson, aggregateJson] = await Promise.all([
-      backend.fetchText(backend.dataUrl(tab.runId, "manifest.csv")),
-      backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "run_meta.json"), { paradigm_mode: null }),
-      backend.fetchJsonOrDefault(backend.dataUrl(tab.runId, "aggregate.json"), null),
+      runFileText(tab, "manifest.csv"),
+      runFileJson(tab, "run_meta.json", { paradigm_mode: null }),
+      runFileJson(tab, "aggregate.json", null),
     ]);
     tab.runMeta = metaJson;
     // aggregate.json now exists for every run (plain or sweep) -- write_aggregate
@@ -1129,6 +1569,17 @@ async function loadRunData(tab) {
 
     // Don't stomp a terminal canceled/failed status just because data loaded fine.
     if (tab.lifecycle !== "canceled" && tab.lifecycle !== "failed") tab.lifecycle = "done";
+
+    if (tab.lifecycle === "done") {
+      const existingStatus = await getRunCacheStatus(tab.runId);
+      if (!existingStatus) {
+        await putRunCacheStatus({
+          runId: tab.runId, origin: "network",
+          caseIds: tab.allRows.map(r => r.case_id), hydratedCaseIds: [], hydrationComplete: false,
+        });
+      }
+      maybeStartHydration(tab); // fire-and-forget background cache warm, not awaited
+    }
   } catch (e) {
     if (tab.lifecycle !== "canceled" && tab.lifecycle !== "failed") {
       tab.lifecycle = "error";
@@ -1172,7 +1623,10 @@ async function closeTab(runId) {
   if (tab && tab.pollHandle) clearTimeout(tab.pollHandle);
   openRuns.delete(runId);
   if (backend.hosted) {
-    try { await backend.deleteRun(runId); } catch (e) { /* best-effort */ }
+    const status = await getRunCacheStatus(runId).catch(() => null);
+    if (!status || status.origin !== "imported") {
+      try { await backend.deleteRun(runId); } catch (e) { /* best-effort */ }
+    }
   }
   if (activeRunId === runId) {
     const remaining = [...openRuns.keys()];
@@ -1267,6 +1721,13 @@ function renderTabBar() {
   addBtn.title = "Generate a new run";
   addBtn.addEventListener("click", () => navigateTo("__new__"));
   bar.appendChild(addBtn);
+
+  const restoreBtn = document.createElement("button");
+  restoreBtn.className = "tab-add";
+  restoreBtn.textContent = "⇧";
+  restoreBtn.title = "Restore a downloaded run (.zip)";
+  restoreBtn.addEventListener("click", () => document.getElementById("run-upload-input").click());
+  bar.appendChild(restoreBtn);
 }
 
 /* ==========================================================================
@@ -1428,6 +1889,7 @@ function renderStatusBanner(tab, elId) {
 
 function renderOverview(tab) {
   renderStatusBanner(tab, "overview-status-banner");
+  updateHydrationStatusUI(tab);
   const classified = classifiedRows(tab);
   const real = classified.filter(({ status }) => status !== "stub");
   const total = tab.allRows.length;
@@ -1519,6 +1981,57 @@ function svgEl(tag, attrs) {
   return el;
 }
 
+/* ── chart download helpers — charts set fill/stroke to raw var(--color-*)
+   strings (theme colors live in the external content-system stylesheet), so
+   a standalone downloaded file must bake in the *computed* color at
+   click-time or it renders with missing/invalid colors once detached from
+   this page's stylesheets. ─────────────────────────────────────────────── */
+
+function resolveSvgColors(liveSvgEl) {
+  const clone = liveSvgEl.cloneNode(true);
+  const liveEls = [liveSvgEl, ...liveSvgEl.querySelectorAll("*")];
+  const cloneEls = [clone, ...clone.querySelectorAll("*")];
+  for (let i = 0; i < liveEls.length; i++) {
+    const live = liveEls[i], node = cloneEls[i];
+    for (const attr of ["fill", "stroke"]) {
+      const val = live.getAttribute && live.getAttribute(attr);
+      if (val && val.includes("var(")) {
+        const computed = getComputedStyle(live)[attr];
+        if (computed) node.setAttribute(attr, computed);
+      }
+    }
+  }
+  clone.setAttribute("xmlns", SVG_NS);
+  return clone;
+}
+
+function downloadSvgAsFile(svgEl_, filename) {
+  const clone = resolveSvgColors(svgEl_);
+  const xml = new XMLSerializer().serializeToString(clone);
+  downloadBlob(new Blob([xml], { type: "image/svg+xml" }), filename);
+}
+
+async function downloadSvgAsPng(svgEl_, filename, scale = 2) {
+  const clone = resolveSvgColors(svgEl_);
+  const vb = svgEl_.viewBox && svgEl_.viewBox.baseVal;
+  const w = (vb && vb.width) || svgEl_.clientWidth || 320;
+  const h = (vb && vb.height) || svgEl_.clientHeight || 200;
+  clone.setAttribute("width", w);
+  clone.setAttribute("height", h);
+  const xml = new XMLSerializer().serializeToString(clone);
+  const svgUrl = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(xml)));
+  const img = new Image();
+  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = svgUrl; });
+  const canvas = document.createElement("canvas");
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, 0, 0, w, h);
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  downloadBlob(blob, filename);
+}
+
 function renderSeverityPanel(tab) {
   const el = document.getElementById("severity-charts");
   el.innerHTML = "";
@@ -1593,6 +2106,22 @@ function renderSeverityPanel(tab) {
     }
 
     card.appendChild(svg);
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "chip-row";
+    for (const [label, fn] of [
+      ["SVG", () => downloadSvgAsFile(svg, `severity-${perturbation}.svg`)],
+      ["PNG", () => downloadSvgAsPng(svg, `severity-${perturbation}.png`)],
+    ]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cs-btn cs-btn--ghost";
+      btn.textContent = label;
+      btn.addEventListener("click", fn);
+      btnRow.appendChild(btn);
+    }
+    card.appendChild(btnRow);
+
     el.appendChild(card);
   }
 }
@@ -1703,6 +2232,22 @@ function renderParallelCoordinates(tab, cases, perturbations) {
     svg.appendChild(line);
   }
   card.appendChild(svg);
+
+  const btnRow = document.createElement("div");
+  btnRow.className = "chip-row";
+  for (const [label, fn] of [
+    ["SVG", () => downloadSvgAsFile(svg, `envelope-${tab.runId}.svg`)],
+    ["PNG", () => downloadSvgAsPng(svg, `envelope-${tab.runId}.png`)],
+  ]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cs-btn cs-btn--ghost";
+    btn.textContent = label;
+    btn.addEventListener("click", fn);
+    btnRow.appendChild(btn);
+  }
+  card.appendChild(btnRow);
+
   return card;
 }
 
@@ -1780,7 +2325,8 @@ async function renderCardThumbnail(card) {
   const caseId = card.dataset.caseId;
   const thumbEl = card.querySelector(".cs-variant-card__thumb");
   try {
-    const geometry = await loadSTL(backend.dataUrl(runId, `cases/${caseId}/perturbed_mesh.stl`));
+    const tab = openRuns.get(runId);
+    const geometry = await loadSTL(tab, `cases/${caseId}/perturbed_mesh.stl`);
     const dataUrl = renderThumbnailDataURL(geometry, isLightTheme());
     geometry.dispose();
     const img = document.createElement("img");
@@ -1846,6 +2392,54 @@ function renderGrid(tab) {
     gridEl.appendChild(card);
     thumbObserver.observe(card);
   }
+}
+
+// Self-contained standalone HTML export of the grid exactly as currently
+// filtered/sorted on screen — reuses each card's already-baked thumbnail
+// data-URL (no re-rendering) and its hover-detail metrics markup, so the
+// file opens and reads correctly with zero network requests.
+function buildGridHtmlExport(tab) {
+  const cards = [...document.querySelectorAll("#case-grid .cs-variant-card")];
+  const rows = cards.map(card => {
+    const img = card.querySelector(".cs-variant-card__thumb img");
+    const thumbHtml = img ? `<img src="${img.src}" alt="${card.dataset.caseId}">` : `<span class="no-thumb">no thumbnail</span>`;
+    const hoverDetail = card.querySelector(".cs-variant-card__hover-detail");
+    const metricsHtml = hoverDetail ? hoverDetail.innerHTML : "";
+    return `
+      <div class="grid-export-card">
+        <div class="grid-export-thumb">${thumbHtml}</div>
+        <div class="grid-export-meta">
+          <div class="grid-export-id">${card.dataset.caseId} <span class="grid-export-status grid-export-status--${card.dataset.status}">${card.dataset.status.toUpperCase()}</span></div>
+          <div class="grid-export-metrics">${metricsHtml}</div>
+        </div>
+      </div>`;
+  }).join("\n");
+
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><title>${tab.runId} — case grid</title>
+<style>
+  body { font-family: sans-serif; background:#1b1e24; color:#e8e6e0; margin:0; padding:20px; }
+  h1 { font-size:16px; font-weight:600; }
+  .grid-export-wrap { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
+  .grid-export-card { background:#242830; border-radius:8px; overflow:hidden; }
+  .grid-export-thumb { aspect-ratio:1; display:flex; align-items:center; justify-content:center; background:#12141a; }
+  .grid-export-thumb img { max-width:100%; max-height:100%; }
+  .no-thumb { color:#888; font-size:12px; }
+  .grid-export-meta { padding:8px 10px; font-size:12px; }
+  .grid-export-id { font-weight:600; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; }
+  .grid-export-status { font-size:10px; padding:2px 6px; border-radius:4px; background:#333; }
+  .grid-export-status--pass { background:#2e7d4f; }
+  .grid-export-status--near { background:#c9973e; }
+  .grid-export-status--fail { background:#a8453a; }
+  .grid-export-status--stub { background:#555; }
+  .grid-export-metrics span { display:block; opacity:.85; }
+</style></head>
+<body>
+  <h1>${tab.runId} — case grid (${cards.length} cases)</h1>
+  <div class="grid-export-wrap">${rows}</div>
+</body></html>`;
+
+  downloadBlob(new Blob([html], { type: "text/html" }), `${tab.runId}-grid.html`);
 }
 
 /* ==========================================================================
@@ -1918,7 +2512,7 @@ async function renderDetail(tab) {
 
   // Mesh
   try {
-    const geometry = await loadSTL(backend.dataUrl(tab.runId, `cases/${caseId}/perturbed_mesh.stl`));
+    const geometry = await loadSTL(tab, `cases/${caseId}/perturbed_mesh.stl`);
     if (myToken !== detailRenderToken) return; // a newer case's renderDetail call has since started
     const { center, radius } = computeFit(geometry);
     const material = new THREE.MeshStandardMaterial({ color: 0x8394a8, roughness: 0.65, metalness: 0.05 });
@@ -1967,9 +2561,9 @@ async function fetchCaseDetail(tab, caseId) {
   if (tab.detailCache.has(caseId)) return tab.detailCache.get(caseId);
   try {
     const [caseJson, metricsJson, paradigmResult] = await Promise.all([
-      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/case.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/metrics.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_result.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      runFileJson(tab, `cases/${caseId}/case.json`),
+      runFileJson(tab, `cases/${caseId}/metrics.json`),
+      runFileJson(tab, `cases/${caseId}/paradigm_result.json`),
     ]);
     const detail = { case: caseJson, metrics: metricsJson, paradigmResult };
     tab.detailCache.set(caseId, detail);
@@ -2109,8 +2703,8 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
   if (!card) return;
   try {
     const [perturbedHm, baselineHm] = await Promise.all([
-      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_intermediates/${caseId}_heatmap.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      fetch(backend.dataUrl(tab.runId, `cases/${caseId}/paradigm_intermediates/${caseId}_baseline_heatmap.json`)).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      runFileJson(tab, `cases/${caseId}/paradigm_intermediates/${caseId}_heatmap.json`),
+      runFileJson(tab, `cases/${caseId}/paradigm_intermediates/${caseId}_baseline_heatmap.json`),
     ]);
     if (expectedToken !== undefined && expectedToken !== detailRenderToken) return; // a newer case is now showing
 
@@ -2413,6 +3007,29 @@ async function submitGenerateForm(e) {
 
 document.getElementById("generate-form").addEventListener("submit", submitGenerateForm);
 document.getElementById("btn-new-run-empty").addEventListener("click", () => navigateTo("__new__"));
+
+/* ── Run export/import wiring ─────────────────────────────────────────── */
+document.getElementById("btn-download-run").addEventListener("click", (e) => {
+  const tab = activeTab();
+  if (tab) exportRunArchive(tab, e.currentTarget);
+});
+document.getElementById("btn-download-grid-html").addEventListener("click", () => {
+  const tab = activeTab();
+  if (tab) buildGridHtmlExport(tab);
+});
+document.getElementById("btn-upload-run-empty").addEventListener("click", () => {
+  document.getElementById("run-upload-input").click();
+});
+document.getElementById("run-upload-input").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    await importRunArchive(file);
+  } catch (err) {
+    showUploadError(`Failed to restore run: ${err.message || err}`);
+  }
+});
 renderMarginalSweepFields();
 document.getElementById("run-type-select").addEventListener("change", onRunTypeChange);
 
