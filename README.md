@@ -53,7 +53,7 @@ flowchart TD
     end
 ```
 
-Boxes 1–6 are implemented and working today (shape generation, all five perturbation stages — pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise — the full validation metrics layer, severity sweeps + aggregation, and the review viewer including the severity-curve/operating-envelope/field-comparison additions). Box `Fx` (topology defects beyond holes — self-intersections, orphan fragments, boundary rim tilt) is the remaining future work — see "Where this is headed" below.
+Boxes 1–6 are implemented and working today (shape generation, all five perturbation stages — pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise — the full validation metrics layer, severity sweeps + aggregation, and the review viewer including the severity-curve/defect-similarity/field-comparison additions). Box `Fx` (topology defects beyond holes — self-intersections, orphan fragments, boundary rim tilt) is the remaining future work — see "Where this is headed" below.
 
 ## Layout
 
@@ -247,21 +247,29 @@ acceptance line and a marked crossing point: the answer to "at what severity doe
 This panel is sweep-only — a plain run has no dose-response curve to show, since only one severity was
 drawn per perturbation rather than a swept range.
 
-## Operating envelope — the birds-eye view, for any run
+## Defect similarity — the birds-eye view, for any run
 
 Every case — plain run or sweep — already records its own severity per perturbation and, whenever
 `mode="api"` scored it, a `dr_accuracy_pct`. `write_aggregate` now runs after *every* generation, not
-just sweeps, so `aggregate.json`'s `cases` list (and the operating-envelope chart it feeds) shows up for
-a plain run too, not only a sweep. This is the tool's primary intended use for finding out where
-`paradigm` breaks: **run a plain, `mode="api"` batch with several perturbations enabled** — each case
-independently draws its own random severity for every enabled perturbation at once, a fully-combined,
-realistic-damage specimen — and open the run's Operating Envelope panel. It's a single parallel-
-coordinates chart, one line per case, one axis per perturbation that actually varies in the run, colored
-on a continuous gradient centered on the accuracy threshold (red = well below it, yellow = right at it,
-green = comfortably above) — the holistic "which generated cases stayed valid and which didn't" picture.
-Drag the threshold slider to see the acceptance boundary move live. For *which* perturbation or value
-caused a specific failure, drill into the severity-curve panel (sweep runs) or a case's own detail view
-— the envelope chart is deliberately a summary, not a diagnosis.
+just sweeps, so `aggregate.json`'s `cases` list (and the UMAP chart it feeds) shows up for a plain run
+too, not only a sweep. This is the tool's primary intended use for finding out where `paradigm` breaks:
+**run a plain, `mode="api"` batch with several perturbations enabled** — each case independently draws
+its own random severity for every enabled perturbation at once, a fully-combined, realistic-damage
+specimen — and open the run's Defect Similarity panel. Each case is one point, positioned by UMAP
+dimensionality reduction over its own defect severities (rotation, translation, scale, decimation, holes,
+duplicates, noise) so similar-defect cases sit near each other, colored on a continuous gradient centered
+on the accuracy threshold (red = well below it, yellow = right at it, green = comfortably above) — the
+holistic "which generated cases stayed valid and which didn't" picture. Thin arrows on the chart show
+which direction each defect trends toward, and clusters carry a short label (e.g. "high rotation, low
+noise") describing what distinguishes them — hover any point for its exact values. Drag the threshold
+slider to see the acceptance boundary move live. Download the chart as SVG or PNG and the title, legend,
+arrows, and cluster labels all travel with it — it's not just a picture of dots. For *which* perturbation
+or value caused a specific failure, drill into the severity-curve panel (sweep runs) or a case's own
+detail view — this chart is deliberately a summary, not a diagnosis.
+
+Note: each case's underlying synthetic-limb anatomy (`shape_pca_coefficients`) is recorded too, but is
+*not* part of this chart's position — mixed in, it swamped the actual defect signal (anatomy alone
+carried far more of the distance metric than every defect combined), so position reflects defects only.
 
 An earlier version of this tool called a hand-curated combined-defect case a "profile," requiring a
 separately hand-written `SweepConfig` YAML list to populate this chart at all. That concept is gone —
@@ -298,15 +306,15 @@ Runs on the hosted service are ephemeral (lost on restart/redeploy, same as para
 
 ## Where this is headed (confirmed next direction)
 
-Generation (both local and hosted), five perturbation stages (pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise), the full validation metrics layer, severity sweeps, aggregation, and the multi-tab review viewer (including the severity-curve, operating-envelope, and field-comparison additions) are all built. What was designed and is now implemented, derived from first principles about what `paradigm` can actually be validated against rather than "more metrics of the same shape":
+Generation (both local and hosted), five perturbation stages (pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise), the full validation metrics layer, severity sweeps, aggregation, and the multi-tab review viewer (including the severity-curve, defect-similarity, and field-comparison additions) are all built. What was designed and is now implemented, derived from first principles about what `paradigm` can actually be validated against rather than "more metrics of the same shape":
 
 - **Field self-consistency scoring**: `paradigm`'s deviation field (`dR`) has no independently-known correct value for any specimen, real or synthetic — the only ground truth available is comparing the field recovered from a *damaged* scan against the field recovered from the same specimen's own baseline. `cli.py::_run_one_case` does a dual invocation (perturbed mesh, then the post-pose-scale `scaled` mesh in-memory) whenever `mode="api"`, and `evaluation/field_metrics.py` computes `dr_accuracy_pct` (percentage of the output grid within tolerance), RMS/max/p95 magnitude, and a spatial breakdown by anatomical position (distal/shaft/proximal).
 - **Three-tier structural outcome, not two**: crash (`success=False`), degraded fallback (`cap_detected=False`, now read from `paradigm.api`'s `ParadigmOutput.metrics` by `runners/paradigm_adapter.py`), and accuracy-scored success. In a well-designed algorithm crashes should be rare; the interesting signal is the accuracy distribution among the cases that *do* return a result, which is what `dr_accuracy_pct` is for.
 - **`isotropic_scale` is implemented but deliberately unscored** (and defaults `enabled: false` above for exactly this reason) — `paradigm` has no scale-recovery mechanism, and there's no real-world scenario where a realistically leg-sized scan's absolute scale is even knowable to be "wrong." The perturbation stays as a real capability — it just doesn't feed any metric, and `sweep_config.py::PERTURBATION_FIELD_MAP` has no entry for it either.
 - **Determinism & backend comparison as a reusable capability**: `sdf_backend` (`config.py::ParadigmConfig.sdf_backend`) is a first-class config field threaded through `run_paradigm`, given the confirmed `pysdf` non-determinism finding. It defaults to `"pysdf"` for a plain `RunConfig` run (matching `paradigm`'s own default and keeping ordinary runs fast — the pure-numpy `handrolled` path is ~8 min/invocation without the `numba` extra, a real perf regression when this was briefly the global default); `sweep_config.py::SweepConfig.paradigm` defaults to `"handrolled"` instead, since sweeps are where trustworthy per-severity numbers matter most and the extra cost is worth it there specifically. `evaluation/determinism.py::check_repeat_determinism` runs a sampled repeat invocation (`EvaluationConfig.determinism_check_every_n_cases`) and diffs `dr` grids — confirmed empirically that two `handrolled` runs on identical input are bit-identical. The full `pysdf`-vs-`handrolled` trade study itself is a separate future write-up, not built here.
-- **Operating envelope**: the viewer's headline addition — a parallel-coordinates chart of every case in a run (plain or sweep) in perturbation-severity space, colored on a continuous gradient centered on the accuracy threshold, with a live threshold slider. Populated from any run's own recorded cases, not a separately-curated list — see "Operating envelope — the birds-eye view, for any run" above. Shows *where* the algorithm stays valid, not just a mean-error-vs-severity number.
+- **Defect similarity**: the viewer's headline addition — a UMAP scatter of every case in a run (plain or sweep), positioned by defect-severity similarity, colored on a continuous gradient centered on the accuracy threshold, with a live threshold slider, loading-vector arrows, and descriptive cluster labels. Populated from any run's own recorded cases, not a separately-curated list — see "Defect similarity — the birds-eye view, for any run" above. Shows *where* the algorithm stays valid, not just a mean-error-vs-severity number.
 - **A structured severity-sweep mode and aggregation layer**: `sweep_config.py::SweepConfig`/`expand_sweep` produce a severity-level × seed-count case grid with blocked/paired seeding (same synthetic specimen and perturbation-direction draw reused across severity levels, sharpening the dose-response curve); `evaluation/aggregate.py::write_aggregate` computes per-perturbation mean/SE/pass-rate/threshold-crossing into `runs/<run_id>/aggregate.json`. `RunConfig`'s original random-in-range mode is untouched, still the right tool for exploratory/stress-test runs.
 - **Topology defects beyond holes**: named, parameterized perturbations beyond today's geometric ones — `mesh_hole.py` already covers open-boundary holes; still missing are self-intersections, orphan fragments, and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py`/`mesh_decimation.py`/`mesh_hole.py` are the existing precedents for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable. **This is the one remaining item not yet built.**
-- **Review UI**: the severity-curve panel, operating-envelope cluster view (with pairwise-scatter and parallel-coordinates modes), field-comparison heatmap card, determinism card, and cap-detection indicator all slotted into the existing card/filter/sort machinery without a rework, as anticipated.
+- **Review UI**: the severity-curve panel, UMAP defect-similarity chart, field-comparison heatmap card, determinism card, and cap-detection indicator all slotted into the existing card/filter/sort machinery without a rework, as anticipated.
 
 See `CLAUDE.md`'s **"Validation metrics — implemented"** section for the concrete schema (`EvaluationResult`), the dual-invocation architecture (including a baseline-mesh correction made during implementation — the comparison baseline is the post-pose-scale mesh, not the original pre-perturbation one), and the full rationale behind each item above, and its **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, the established `enabled`/`min_*`/`max_*` config convention, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose and isotropic scale do, versus ones that don't, like gaussian surface noise) before starting on the topology-defects item above.

@@ -38,6 +38,23 @@
      app-chrome.css's rule; wins on source order since this <style> loads
      after that stylesheet's <link>. */
   theme-toggle { position: fixed; }
+
+  /* content-system's body.light override mutes --color-ok/--color-warn/
+     --color-fail relative to their :root (dark) values -- fine for general
+     page chrome, but it visibly desaturates the one thing these three
+     tokens are actually FOR: pass/near/fail status badges and the severity
+     chart's threshold/mean-line. Pin them back to the dark values in light
+     mode too, same specificity/source-order-wins pattern as the rule above
+     -- deliberately not touching --color-muted/--color-rule (the neutral/
+     STUB token and general secondary text) since forcing those to their
+     dark values would hurt general text contrast on a light background,
+     which isn't what was asked for. */
+  body.light {
+    --color-ok: #4fd6a0;
+    --color-warn: #ffcc4d;
+    --color-fail: #ff5c5c;
+  }
+
   html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); }
   body {
     font-family: var(--font-mono);
@@ -189,16 +206,14 @@
   }
   .empty-note { color: var(--color-ink-faint); font-size: 12px; }
 
-  /* ---- Severity panel + UMAP mesh-similarity view ---- */
+  /* ---- Severity panel + UMAP defect-similarity view ---- */
   .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
   .severity-chart-card { padding: 0; }
   .severity-chart-title { font-size: 11px; color: var(--color-muted); padding: 10px 12px 0; }
   .severity-chart-svg { width: 100%; height: 140px; display: block; }
   .umap-threshold-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 12px; }
   .umap-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
-  .umap-scatter-svg { width: 100%; height: 360px; display: block; cursor: pointer; }
-  .umap-legend { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--color-ink-faint); margin-top: 4px; }
-  .umap-legend .swatch { width: 60px; height: 8px; border-radius: 4px; }
+  .umap-scatter-svg { width: 100%; height: 420px; display: block; cursor: pointer; }
 
   /* ---- Field-comparison card ---- */
   .heatmap-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
@@ -590,15 +605,17 @@
         <div class="severity-grid" id="severity-charts"></div>
       </div>
       <div id="umap-panel" hidden>
-        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Mesh similarity (UMAP)</h3>
+        <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-ink-faint);">Defect similarity (UMAP)</h3>
         <div class="rail-note" style="margin-bottom:8px;">
-          One point per case, positioned by UMAP dimensionality reduction over each case's underlying
-          mesh shape (its 32 shape PCA coefficients, fixed before any perturbation) plus every defect
-          severity applied to it — points close together are similar meshes, clusters reveal structure
-          parallel axes can't show at a glance. Color fades from red (unacceptable) through yellow (at
-          the threshold below) to green (accurate) — <code>dr_accuracy_pct</code> where available,
-          falling back to the same pass/near/fail classification used in the case grid otherwise (e.g.
-          rotation/translation-only cases, which score by origin/axis error instead).
+          One point per case, positioned by UMAP dimensionality reduction over its defect severities
+          (rotation, translation, scale, decimation, holes, duplicates, noise) — cases with similar
+          defects sit near each other, clusters reveal structure parallel axes can't show at a glance.
+          The thin arrows show which direction each defect trends toward; italic labels summarize what
+          distinguishes a cluster. Color fades from red (unacceptable) through yellow (at the threshold
+          below) to green (accurate) — <code>dr_accuracy_pct</code> where available, falling back to
+          the same pass/near/fail classification used in the case grid otherwise (e.g. rotation/
+          translation-only cases, which score by origin/axis error instead). Hover a point for its
+          exact values; the chart's title, legend, and labels are baked into SVG/PNG downloads too.
         </div>
         <div class="umap-threshold-row">
           <label for="umap-threshold-slider">Accuracy threshold</label>
@@ -628,7 +645,7 @@
           <span><span class="dot" style="background:#4fd6a0"></span>ground truth</span>
           <span><span class="dot" style="background:#ff7a45"></span>recovered</span>
           <span><span class="dot" style="background:#ff00ff"></span>boundary edge</span>
-          <span><span class="dot" style="background:#ff6600"></span>duplicate faces</span>
+          <span><span class="dot" style="background:#00ffff"></span>duplicate faces</span>
         </div>
       </div>
       <div class="detail-sections" id="detail-sections"></div>
@@ -2131,21 +2148,66 @@ function renderSeverityPanel(tab) {
 }
 
 /* ==========================================================================
-   UMAP mesh-similarity chart (Run Overview, any run with cases) — one point
-   per case, positioned by UMAP dimensionality reduction over that case's
-   shape_pca_coefficients (its underlying anatomy, fixed before any
-   perturbation) plus its defect severities, so proximity means "similar
-   mesh" in the fullest sense: same-ish anatomy and same-ish defects. Color
-   is a separate channel from position — dr_accuracy_pct via the same
-   threshold gradient as before where available, falling back to the grid's
-   own pass/near/fail/stub classification where it isn't (rotation- or
+   UMAP defect-similarity chart (Run Overview, any run with cases) — one
+   point per case, positioned by UMAP dimensionality reduction over that
+   case's defect severities (rotation, translation, scale, decimation,
+   holes, duplicates, noise) ONLY. shape_pca_coefficients (the case's
+   underlying anatomy) is available in aggregate.json's cases but
+   deliberately excluded from position: measured against real case data,
+   after z-scoring the 32-dim anatomy block still carries 16x the total
+   variance of the ~9-dim severity block (z-scoring equalizes each
+   dimension's own scale, not how many dimensions each concept gets), so
+   including it made UMAP cluster "which random anatomy a case drew" rather
+   than "how the algorithm handles different defects" -- the actual point
+   of this chart. See parable/CLAUDE.md for the full writeup.
+
+   Color is a separate channel from position -- dr_accuracy_pct via the
+   threshold gradient where available, falling back to the grid's own
+   pass/near/fail/stub classification where it isn't (rotation- or
    translation-only cases score by origin/axis error instead, and a
    mode="stub" case has no real score at all).
+
+   Every annotation (title, legend, loading-vector arrows, cluster labels)
+   is drawn as a native SVG element inside the one <svg> this function
+   builds, not an HTML overlay -- so downloadSvgAsFile/downloadSvgAsPng
+   (which just serialize/rasterize that node) capture it automatically, and
+   what's on screen is exactly what gets exported.
    ========================================================================== */
 
 const UMAP_SEED = 1337;
 const UMAP_MIN_CASES = 4;
 const UMAP_STATUS_RGB = { pass: [46, 125, 79], near: [224, 189, 62], fail: [190, 74, 58], stub: [136, 136, 136] };
+
+const SEVERITY_LABELS = {
+  rotation: { label: "rotation", unit: "°" },
+  translation: { label: "translation", unit: "mm" },
+  scale_factor: { label: "scale", unit: "×" },
+  mesh_decimation: { label: "decimation", unit: "" },
+  mesh_hole_count: { label: "holes", unit: "" },
+  mesh_hole_length: { label: "hole length", unit: "mm" },
+  mesh_duplicate_faces_count: { label: "duplicates", unit: "" },
+  mesh_duplicate_faces_length: { label: "duplicate length", unit: "mm" },
+  gaussian_surface_noise: { label: "noise", unit: "mm" },
+};
+const SEVERITY_KEYS = Object.keys(SEVERITY_LABELS);
+
+// scale_factor lives on the case itself, not in its severities dict (it
+// isn't one of the 8 sweepable dose-response axes) -- this is the one
+// lookup site that needs to know that, everything else just calls this.
+function severityValue(c, key) {
+  return key === "scale_factor" ? (c.scale_factor ?? 1) : ((c.severities && c.severities[key]) ?? 0);
+}
+
+// Only dimensions with real variance across this run's cases are worth
+// showing as an arrow/tooltip entry/cluster descriptor -- a perturbation
+// disabled for the whole run is a flat 0 for every case and carries no
+// information.
+function varyingSeverityKeys(cases) {
+  return SEVERITY_KEYS.filter(key => {
+    const vals = cases.map(c => severityValue(c, key));
+    return Math.min(...vals) !== Math.max(...vals);
+  });
+}
 
 // Deterministic PRNG (mulberry32) fed to UMAP's `random` option -- without a
 // fixed seed, UMAP's stochastic optimization reshuffles point positions on
@@ -2160,21 +2222,12 @@ function mulberry32(seed) {
 }
 
 function umapFeatureVector(c) {
-  const shape = (c.shape_pca_coefficients && c.shape_pca_coefficients.length === 32) ? c.shape_pca_coefficients : new Array(32).fill(0);
-  const sev = c.severities || {};
-  return [
-    ...shape,
-    sev.rotation ?? 0, sev.translation ?? 0, c.scale_factor ?? 1, sev.mesh_decimation ?? 0,
-    sev.mesh_hole_count ?? 0, sev.mesh_hole_length ?? 0,
-    sev.mesh_duplicate_faces_count ?? 0, sev.mesh_duplicate_faces_length ?? 0,
-    sev.gaussian_surface_noise ?? 0,
-  ];
+  return SEVERITY_KEYS.map(key => severityValue(c, key));
 }
 
-// z-score each dimension across all cases in the run -- shape_pca_coefficients
-// and mm/degree severities are on very different scales, and UMAP's distance
-// metric would otherwise be dominated by whichever happens to have the
-// larger raw magnitude. A dimension with no variance (e.g. a perturbation
+// z-score each dimension across all cases in the run so no single
+// perturbation's raw scale (mm vs degrees vs a unitless count) dominates
+// UMAP's distance metric. A dimension with no variance (e.g. a perturbation
 // disabled for the whole run) is left at 0 rather than divided by ~0.
 function standardizeFeatures(vectors) {
   const n = vectors.length, d = vectors[0].length;
@@ -2213,6 +2266,103 @@ function umapColorFor(tab, c) {
   return { rgb: UMAP_STATUS_RGB[classifyStatus(c, tab.thresholds, tab.runMeta)], accuracy: null };
 }
 
+function pearsonCorrelation(xs, ys) {
+  const n = xs.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  let num = 0, dx2 = 0, dy2 = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx, dy = ys[i] - my;
+    num += dx * dy; dx2 += dx * dx; dy2 += dy * dy;
+  }
+  const denom = Math.sqrt(dx2 * dy2);
+  return denom > 1e-9 ? num / denom : 0;
+}
+
+// Standard "supplementary-variable" biplot technique: for each varying
+// severity dimension, correlate its raw value with the embedding's own x
+// and y coordinates across all cases, then draw a short arrow from the
+// plot's center in that direction. Doesn't claim UMAP is linear -- it's a
+// post-hoc summary of which direction each dimension trends toward, which
+// is the closest thing to an axis label a nonlinear embedding can honestly
+// offer.
+function drawLoadingVectors(svg, points, varyingKeys, cx, cy, arrowLen) {
+  const embX = points.map(p => p.x), embY = points.map(p => p.y);
+  for (const key of varyingKeys) {
+    const vals = points.map(p => severityValue(p.case, key));
+    const corrX = pearsonCorrelation(vals, embX);
+    const corrY = pearsonCorrelation(vals, embY);
+    const mag = Math.hypot(corrX, corrY);
+    if (mag < 1e-6) continue;
+    const dx = (corrX / mag) * arrowLen, dy = -(corrY / mag) * arrowLen; // -corrY: py() flips y, keep arrows visually consistent with where points actually are
+    const x2 = cx + dx, y2 = cy + dy;
+    svg.appendChild(svgEl("line", { x1: cx, y1: cy, x2, y2, stroke: "var(--color-ink-faint)", "stroke-width": 1, opacity: 0.6 }));
+    const label = svgEl("text", {
+      x: x2 + Math.sign(dx) * 4, y: y2, "font-size": 9, fill: "var(--color-ink-faint)",
+      "text-anchor": dx >= 0 ? "start" : "end", "dominant-baseline": "middle",
+    });
+    label.textContent = SEVERITY_LABELS[key].label;
+    svg.appendChild(label);
+  }
+}
+
+// Lightweight density-based grouping (DBSCAN-style connected components,
+// no library) over the embedding's own 2D output -- NOT a validated
+// clustering algorithm choice, just enough to say "these points sit
+// together" so each blob can carry a description. `eps` is derived from
+// this run's own nearest-neighbor distances (a standard k-distance-graph
+// heuristic) rather than a hardcoded constant, so it scales with however
+// spread out a given run's embedding happens to be.
+function clusterEmbeddingPoints(points) {
+  const n = points.length;
+  if (n < 3) return [];
+  const nnd = points.map((p, i) => {
+    let best = Infinity;
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      best = Math.min(best, Math.hypot(p.x - points[j].x, p.y - points[j].y));
+    }
+    return best;
+  });
+  const sorted = [...nnd].sort((a, b) => a - b);
+  const eps = sorted[Math.floor(sorted.length / 2)] * 1.8;
+
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y) <= eps) union(i, j);
+    }
+  }
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(points[i]);
+  }
+  return [...groups.values()].filter(g => g.length >= 2); // singletons aren't a "cluster" worth labeling
+}
+
+// Which 1-2 severity dimensions distinguish this cluster from the run as a
+// whole -- a z-score of the cluster's mean against the full run's
+// mean/std, same reused case data, no new computation. Returns null if
+// nothing deviates enough to say anything meaningful.
+function describeCluster(clusterPoints, allPoints, varyingKeys) {
+  const parts = [];
+  for (const key of varyingKeys) {
+    const allVals = allPoints.map(p => severityValue(p.case, key));
+    const mean = allVals.reduce((a, b) => a + b, 0) / allVals.length;
+    const std = Math.sqrt(allVals.reduce((a, b) => a + (b - mean) ** 2, 0) / allVals.length) || 1e-9;
+    const clusterVals = clusterPoints.map(p => severityValue(p.case, key));
+    const clusterMean = clusterVals.reduce((a, b) => a + b, 0) / clusterVals.length;
+    const z = (clusterMean - mean) / std;
+    if (Math.abs(z) > 0.5) parts.push({ key, z });
+  }
+  parts.sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
+  if (!parts.length) return null;
+  return parts.slice(0, 2).map(p => `${p.z > 0 ? "high" : "low"} ${SEVERITY_LABELS[p.key].label}`).join(", ");
+}
+
 async function renderUmapPanel(tab) {
   const container = document.getElementById("umap-scatter");
   if (!tab.umapEmbedding) container.innerHTML = `<div class="empty-note">Computing embedding…</div>`;
@@ -2231,16 +2381,31 @@ async function renderUmapPanel(tab) {
   valueLabel.textContent = `${tab.umapColorThreshold}%`;
 
   const points = embedding.points;
+  const varyingKeys = varyingSeverityKeys(points.map(p => p.case));
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
-  const xMin = Math.min(...xs), xMax = Math.max(...xs);
-  const yMin = Math.min(...ys), yMax = Math.max(...ys);
-  const W = 560, H = 360, PAD = 24;
-  const px = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
-  const py = v => H - PAD - (yMax > yMin ? (v - yMin) / (yMax - yMin) : 0.5) * (H - 2 * PAD);
+  const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
+
+  // Three vertical bands in one SVG -- title / plot+arrows+cluster labels /
+  // legend+caption -- so the exported file is self-explanatory on its own,
+  // with no separate on-screen-vs-export representation to keep in sync.
+  const W = 560, TITLE_H = 30, PLOT_H = 320, FOOT_H = 46, PAD = 24;
+  const H = TITLE_H + PLOT_H + FOOT_H;
+  const plotCx = W / 2, plotCy = TITLE_H + PLOT_H / 2;
+  const xSpan = (xMax - xMin) || 1, ySpan = (yMax - yMin) || 1;
+  const scale = Math.min((W - 2 * PAD) / xSpan, (PLOT_H - 2 * PAD) / ySpan);
+  const xCenter = (xMin + xMax) / 2, yCenter = (yMin + yMax) / 2;
+  const px = v => plotCx + (v - xCenter) * scale;
+  const py = v => plotCy - (v - yCenter) * scale; // flip: higher embedding-y renders higher on screen
 
   const card = document.createElement("div");
   card.className = "cs-card";
   const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
+
+  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-ink)" });
+  title.textContent = `Defect similarity (UMAP) — ${tab.runId}`;
+  svg.appendChild(title);
+
+  if (varyingKeys.length) drawLoadingVectors(svg, points, varyingKeys, plotCx, plotCy, Math.min(PLOT_H, W) / 2 - PAD - 10);
 
   const tooltip = document.getElementById("chart-tooltip");
   for (const p of points) {
@@ -2254,14 +2419,49 @@ async function renderUmapPanel(tab) {
       tooltip.style.display = "block";
       tooltip.style.left = `${e.clientX + 12}px`;
       tooltip.style.top = `${e.clientY + 12}px`;
-      tooltip.textContent = accuracy !== null
-        ? `${p.case.case_id}: ${fmt(accuracy, 1)}% accurate`
-        : `${p.case.case_id}: ${classifyStatus(p.case, tab.thresholds, tab.runMeta)}`;
+      const scoreLine = accuracy !== null
+        ? `${fmt(accuracy, 1)}% accurate`
+        : classifyStatus(p.case, tab.thresholds, tab.runMeta);
+      const severityLine = varyingKeys
+        .map(key => `${SEVERITY_LABELS[key].label} ${fmt(severityValue(p.case, key), key === "scale_factor" ? 2 : 1)}${SEVERITY_LABELS[key].unit}`)
+        .join(", ");
+      tooltip.textContent = `${p.case.case_id} — ${scoreLine}${severityLine ? `\n${severityLine}` : ""}`;
     });
     dot.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
     dot.addEventListener("click", () => navigateTo(tab.runId, "detail", p.case.case_id));
     svg.appendChild(dot);
   }
+
+  for (const cluster of clusterEmbeddingPoints(points)) {
+    const desc = describeCluster(cluster, points, varyingKeys);
+    if (!desc) continue;
+    const cx = cluster.reduce((a, p) => a + px(p.x), 0) / cluster.length;
+    const cy = cluster.reduce((a, p) => a + py(p.y), 0) / cluster.length;
+    const label = svgEl("text", {
+      x: cx, y: cy - 10, "text-anchor": "middle", "font-size": 9, fill: "var(--color-ink-faint)", "font-style": "italic",
+    });
+    label.textContent = desc;
+    svg.appendChild(label);
+  }
+
+  const footY = TITLE_H + PLOT_H;
+  const gradW = 90, gradX = W / 2 - gradW / 2, gradY = footY + 12;
+  const grad = svgEl("linearGradient", { id: "umap-legend-gradient", x1: "0%", x2: "100%", y1: "0%", y2: "0%" });
+  for (const [offset, value] of [["0%", 0], ["50%", tab.umapColorThreshold], ["100%", 100]]) {
+    grad.appendChild(svgEl("stop", { offset, "stop-color": rgbCss(thresholdGradientColor(value, tab.umapColorThreshold)) }));
+  }
+  svg.appendChild(svgEl("defs", {})).appendChild(grad);
+  svg.appendChild(svgEl("rect", { x: gradX, y: gradY, width: gradW, height: 8, rx: 3, fill: "url(#umap-legend-gradient)" }));
+  const legendCaption = svgEl("text", {
+    x: W / 2, y: gradY + 22, "text-anchor": "middle", "font-size": 8.5, fill: "var(--color-ink-faint)",
+  });
+  legendCaption.textContent = `unacceptable → threshold (${tab.umapColorThreshold}%) → acceptable · gray = no score`;
+  svg.appendChild(legendCaption);
+
+  const caption = svgEl("text", { x: W / 2, y: footY + 42, "text-anchor": "middle", "font-size": 8.5, fill: "var(--color-ink-faint)" });
+  caption.textContent = `${points.length} cases · position: UMAP over defect severity · arrows: correlation with each severity dimension`;
+  svg.appendChild(caption);
+
   card.appendChild(svg);
 
   const btnRow = document.createElement("div");
@@ -2280,25 +2480,19 @@ async function renderUmapPanel(tab) {
   card.appendChild(btnRow);
   container.appendChild(card);
 
-  const legend = document.createElement("div");
-  legend.className = "umap-legend";
-  legend.innerHTML = `
-    <span>accuracy:</span>
-    <span class="swatch" style="background:linear-gradient(90deg, ${rgbCss(thresholdGradientColor(0, tab.umapColorThreshold))}, ${rgbCss(thresholdGradientColor(tab.umapColorThreshold, tab.umapColorThreshold))}, ${rgbCss(thresholdGradientColor(100, tab.umapColorThreshold))});"></span>
-    <span>unacceptable → threshold → acceptable (gray = no accuracy score, colored by pass/near/fail instead)</span>
-  `;
-  container.appendChild(legend);
-
   slider.oninput = () => {
     tab.umapColorThreshold = parseFloat(slider.value);
     valueLabel.textContent = `${tab.umapColorThreshold}%`;
-    // Cheap restyle only, same pattern as the chart this replaced -- only
-    // dots colored by the continuous dr_accuracy_pct gradient carry
-    // data-accuracy and need recoloring; classifyStatus-colored dots use a
-    // different threshold (tab.thresholds) untouched by this slider.
+    // Cheap restyle only -- recolor dots and the legend gradient/caption in
+    // place rather than a full chart rebuild. Only dots colored by the
+    // continuous dr_accuracy_pct gradient carry data-accuracy;
+    // classifyStatus-colored dots use a different threshold (tab.thresholds)
+    // untouched by this slider.
     for (const el of svg.querySelectorAll("[data-accuracy]")) {
       el.setAttribute("fill", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.umapColorThreshold)));
     }
+    grad.children[1].setAttribute("stop-color", rgbCss(thresholdGradientColor(tab.umapColorThreshold, tab.umapColorThreshold)));
+    legendCaption.textContent = `unacceptable → threshold (${tab.umapColorThreshold}%) → acceptable · gray = no score`;
   };
 }
 
@@ -2466,19 +2660,28 @@ function buildGridHtmlExport(tab) {
       </div>`;
   }).join("\n");
 
+  // Mirrors whichever theme the app is currently in -- previously hardcoded
+  // to one fixed dark palette regardless of isLightTheme(), so a light-mode
+  // export looked wrong opened standalone. Status-pill background colors
+  // stay constant across both -- already-saturated colored badges with
+  // light text, legible against either page background.
+  const theme = isLightTheme()
+    ? { bg: "#f5f7fa", text: "#0d1117", card: "#ffffff", thumbBg: "#e7ebf1", noThumb: "#6b7684" }
+    : { bg: "#1b1e24", text: "#e8e6e0", card: "#242830", thumbBg: "#12141a", noThumb: "#888" };
+
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${tab.runId} — case grid</title>
 <style>
-  body { font-family: sans-serif; background:#1b1e24; color:#e8e6e0; margin:0; padding:20px; }
+  body { font-family: sans-serif; background:${theme.bg}; color:${theme.text}; margin:0; padding:20px; }
   h1 { font-size:16px; font-weight:600; }
   .grid-export-wrap { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
-  .grid-export-card { background:#242830; border-radius:8px; overflow:hidden; }
-  .grid-export-thumb { aspect-ratio:1; display:flex; align-items:center; justify-content:center; background:#12141a; }
+  .grid-export-card { background:${theme.card}; border-radius:8px; overflow:hidden; }
+  .grid-export-thumb { aspect-ratio:1; display:flex; align-items:center; justify-content:center; background:${theme.thumbBg}; }
   .grid-export-thumb img { max-width:100%; max-height:100%; }
-  .no-thumb { color:#888; font-size:12px; }
+  .no-thumb { color:${theme.noThumb}; font-size:12px; }
   .grid-export-meta { padding:8px 10px; font-size:12px; }
   .grid-export-id { font-weight:600; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; }
-  .grid-export-status { font-size:10px; padding:2px 6px; border-radius:4px; background:#333; }
+  .grid-export-status { font-size:10px; padding:2px 6px; border-radius:4px; background:#333; color:#fff; }
   .grid-export-status--pass { background:#2e7d4f; }
   .grid-export-status--near { background:#c9973e; }
   .grid-export-status--fail { background:#a8453a; }
@@ -2596,7 +2799,7 @@ async function renderDetail(tab) {
       }
       const meshDuplicateFaces = (detail.case.defect_report || {}).mesh_duplicate_faces;
       if (meshDuplicateFaces && meshDuplicateFaces.duplicate_boundary_edges && meshDuplicateFaces.duplicate_boundary_edges.length) {
-        addBoundaryEdgeHighlight(detailMarkerGroup, meshDuplicateFaces.duplicate_boundary_edges, 0xff6600);
+        addBoundaryEdgeHighlight(detailMarkerGroup, meshDuplicateFaces.duplicate_boundary_edges, 0x00ffff);
       }
       detailScene.add(detailMarkerGroup);
     }
