@@ -2400,6 +2400,36 @@ function placeLabel(w, h, idealX, idealY, placedBoxes, bounds) {
   return best;
 }
 
+// A straight leader-line leg between two points, expressed as a degenerate
+// zero-thickness box so it can reuse boxesOverlap -- the same collision test
+// placeLabel already uses -- instead of a second geometry system.
+function segmentBox(p1, p2, pad = 1) {
+  return {
+    x1: Math.min(p1[0], p2[0]) - pad, x2: Math.max(p1[0], p2[0]) + pad,
+    y1: Math.min(p1[1], p2[1]) - pad, y2: Math.max(p1[1], p2[1]) + pad,
+  };
+}
+
+// For an axis-aligned leg (p1 and p2 share an x or a y), check it against
+// `obstacles` (other clusters' boundary boxes, other already-placed callout
+// boxes) and, if blocked, insert exactly one perpendicular jog around the
+// first blocking obstacle found -- not a general path-solver, same bounded
+// "lightweight heuristic" posture as placeLabel and the DBSCAN clustering
+// elsewhere in this file. Returns the original 2-point segment when clear.
+function routeOrthogonalPath(p1, p2, obstacles) {
+  const blocking = obstacles.find(o => boxesOverlap(segmentBox(p1, p2), o));
+  if (!blocking) return [p1, p2];
+  if (p1[1] === p2[1]) {
+    // horizontal leg -- jog vertically around the obstacle, above or below
+    // it, whichever side the leg is already closer to
+    const jogY = p1[1] <= (blocking.y1 + blocking.y2) / 2 ? blocking.y1 - 8 : blocking.y2 + 8;
+    return [p1, [p1[0], jogY], [p2[0], jogY], p2];
+  }
+  // vertical leg -- jog horizontally around the obstacle
+  const jogX = p1[0] <= (blocking.x1 + blocking.x2) / 2 ? blocking.x1 - 8 : blocking.x2 + 8;
+  return [p1, [jogX, p1[1]], [jogX, p2[1]], p2];
+}
+
 // Lightweight density-based grouping (DBSCAN-style connected components,
 // no library) over the embedding's own 2D output -- NOT a validated
 // clustering algorithm choice, just enough to say "these points sit
@@ -2753,11 +2783,15 @@ async function renderUmapPanel(tab) {
   // cluster's footprint. A padded bounding ellipse, not a precise convex
   // hull -- consistent with this file's existing "lightweight heuristic"
   // clustering approach, and good enough to be discoverable.
+  // Recorded per group so leader-line routing (below) can treat "every
+  // other cluster's footprint" as an obstacle to route around.
+  const ellipseBoxByGroup = new Map();
   for (const group of clusterGroups) {
     const gx = group.points.map(p => px(p.x)), gy = group.points.map(p => py(p.y));
     const pad = 14;
     const x1 = Math.min(...gx) - pad, x2 = Math.max(...gx) + pad;
     const y1 = Math.min(...gy) - pad, y2 = Math.max(...gy) + pad;
+    ellipseBoxByGroup.set(group, { x1, x2, y1, y2 });
     const region = svgEl("ellipse", {
       cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: (x2 - x1) / 2, ry: (y2 - y1) / 2,
       fill: "none", stroke: "var(--color-ink-faint)", "stroke-width": 0.75,
@@ -2786,7 +2820,10 @@ async function renderUmapPanel(tab) {
     const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
       cx: px(p.x), cy: py(p.y), r: 2.25, fill: rgbCss(rgb), opacity: 0.85,
-      stroke: "var(--color-surface)", "stroke-width": 0.75,
+      // --color-panel, not --color-surface -- the latter isn't defined
+      // anywhere in the content-system token CSS, so it silently fell back
+      // to SVG's initial fill/stroke value (literal black) in both themes.
+      stroke: "var(--color-panel)", "stroke-width": 0.75,
     });
     if (accuracy !== null) dot.dataset.accuracy = accuracy;
     dot.addEventListener("mousemove", e => {
@@ -2806,40 +2843,65 @@ async function renderUmapPanel(tab) {
     svg.appendChild(dot);
   }
 
-  // Static callouts dock at the nearest side margin, using the group's own
-  // pooled points (not just its largest member) to decide left vs. right --
-  // so the box lands on the side that's genuinely correct for most of its
-  // lines, not just its biggest sub-cluster. Vertically level with the
-  // cluster itself -- an annotated-scatterplot layout, not a label pinned
-  // on top of the data. Always connected back to every cluster it
+  // Dock side is a rank, not a comparison against the plot's own fixed
+  // center -- sort static groups by their own mean x and split at the
+  // median, so the leftmost half always docks left and the rightmost half
+  // always docks right *relative to each other*. Comparing each group only
+  // to plotCx (as earlier rounds did) breaks down whenever the point cloud
+  // as a whole sits off-center: two clusters that are both left-of-center,
+  // or both right-of-center, still need to land on opposite sides of each
+  // other if that's their actual left/right relationship.
+  const groupMeanX = new Map(staticGroups.map(g => [g, g.points.reduce((a, p) => a + px(p.x), 0) / g.points.length]));
+  const sortedByX = [...staticGroups].sort((a, b) => groupMeanX.get(a) - groupMeanX.get(b));
+  const dockLeftSet = new Set(sortedByX.slice(0, Math.ceil(sortedByX.length / 2)));
+
+  // Static callouts dock at their assigned side margin, vertically level
+  // with the cluster itself -- an annotated-scatterplot layout, not a label
+  // pinned on top of the data. Always connected back to every cluster it
   // represents with a leader line, since by design it's now always
   // spatially separated from its cluster.
   for (const group of staticGroups) {
     const { w, h, lineH } = estimateCalloutBox(group.lines);
-    const meanX = group.points.reduce((a, p) => a + px(p.x), 0) / group.points.length;
-    const dockLeft = meanX < plotCx;
+    const dockLeft = dockLeftSet.has(group);
     const dockX = dockLeft ? (PAD + w / 2) : (W - PAD - w / 2);
     const placed = placeLabel(w, h, dockX, group.idealY, placedLabelBoxes, plotBounds);
+    // Every other cluster's boundary is a leg-1 obstacle (own excluded);
+    // every other already-placed callout box is a leg-2 obstacle (own,
+    // just pushed by placeLabel above, excluded too) -- so a stacked pair
+    // of clusters routes around each other instead of assuming the fixed
+    // elbow shape happens to clear by luck.
+    const interiorObstacles = [...ellipseBoxByGroup.values()].filter(b => b !== ellipseBoxByGroup.get(group));
+    const marginObstacles = placedLabelBoxes.filter(b => b !== placed.box);
     // Elbow-routed, not a single straight segment -- a direct line from
     // centroid to a margin-docked box is nearly horizontal and spans the
     // full plot width, guaranteeing it crosses any other cluster sitting at
-    // a similar height. Instead: leg 1 runs from the centroid straight to
-    // whichever inner-plot edge is nearer *to that centroid* (the only leg
-    // that can ever cross another cluster, and the shortest possible one);
-    // leg 2 stays entirely within the margin, where no cluster ever lives.
-    // If this particular centroid's nearer edge doesn't match the side the
-    // box is docked on (a minority member of a merged group, rare), route
-    // leg 2 via whichever margin band (top/bottom) is closer instead of
-    // cutting back across the interior.
+    // a similar height. leg 1 runs from the centroid straight to whichever
+    // inner-plot edge is nearer *to that centroid* (the only leg that can
+    // ever cross another cluster, and the shortest possible one), routed
+    // around any other cluster in its way; leg 2 stays entirely within the
+    // margin, routed around any other already-placed box. If this
+    // centroid's nearer edge doesn't match the side the box is docked on
+    // (a minority member of a merged group, rare), route via whichever
+    // margin band (top/bottom) is closer instead of cutting back across
+    // the interior -- and if this isn't the group's own anchor centroid
+    // (also only possible for a merged group's secondary members), leave
+    // the final approach a direct diagonal rather than routing it, since
+    // it's no longer axis-aligned; both are rare, bounded exceptions, not
+    // silently unhandled cases.
     for (const c of group.centroids) {
       const edgeLeft = c.x < plotCx;
       const edgeX = edgeLeft ? plotX1 : plotX2;
-      const pts = [[c.x, c.y], [edgeX, c.y]];
-      if (edgeLeft === dockLeft) {
-        pts.push([placed.x, placed.y]);
+      const leg1 = routeOrthogonalPath([c.x, c.y], [edgeX, c.y], interiorObstacles);
+      const isAnchor = c.x === group.idealX && c.y === group.idealY;
+      let pts;
+      if (edgeLeft === dockLeft && isAnchor) {
+        const leg2 = routeOrthogonalPath(leg1[leg1.length - 1], [placed.x, placed.y], marginObstacles);
+        pts = [...leg1.slice(0, -1), ...leg2];
+      } else if (edgeLeft === dockLeft) {
+        pts = [...leg1, [placed.x, placed.y]];
       } else {
         const bendY = Math.abs(c.y - plotY1) < Math.abs(c.y - plotY2) ? plotY1 - 10 : plotY2 + 10;
-        pts.push([edgeX, bendY], [placed.x, bendY], [placed.x, placed.y]);
+        pts = [...leg1, [edgeX, bendY], [placed.x, bendY], [placed.x, placed.y]];
       }
       const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]},${p[1]}`).join(" ");
       svg.appendChild(svgEl("path", {
@@ -2848,10 +2910,11 @@ async function renderUmapPanel(tab) {
       }));
     }
     // Boxed callout, not bare floating text -- legible against dots/gridlines
-    // regardless of how dense the point cloud underneath it is.
+    // regardless of how dense the point cloud underneath it is. --color-panel,
+    // same theme-bug fix as the dot stroke above.
     svg.appendChild(svgEl("rect", {
       x: placed.x - w / 2, y: placed.y - h / 2, width: w, height: h, rx: 3,
-      fill: "var(--color-surface)", stroke: "var(--color-ink-faint)", "stroke-width": 0.5, opacity: 0.92,
+      fill: "var(--color-panel)", stroke: "var(--color-ink-faint)", "stroke-width": 0.5, opacity: 0.92,
     }));
     const label = svgEl("text", { x: placed.x, "text-anchor": "middle", "font-size": LABEL_FONT_SIZE, fill: "var(--color-ink-faint)" });
     group.lines.forEach((line, i) => {
