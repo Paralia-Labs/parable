@@ -43,11 +43,24 @@ def _build_face_adjacency(faces: np.ndarray):
     return adjacency, edge_to_faces
 
 
-def _grow_hole(seed, adjacency, faces, vertices, target_length, already_removed, rng):
+def _face_area(tri_verts: np.ndarray) -> float:
+    """Area of a single triangle given its 3 (x,y,z) vertices."""
+    return 0.5 * float(np.linalg.norm(np.cross(tri_verts[1] - tri_verts[0], tri_verts[2] - tri_verts[0])))
+
+
+def _grow_discontinuity(seed, adjacency, faces, vertices, target_length, already_removed, rng):
     """Randomized flood-fill: absorbs one random frontier face at a time (not a
     whole adjacency ring at once), so the resulting region is irregular/organic
-    rather than a uniform disk. Stops once the region's own bounding-box
-    diagonal -- its actual largest dimension -- reaches target_length.
+    rather than a uniform disk. Stops once the region's cumulative surface area
+    reaches the area of a disk of diameter target_length -- not once the
+    region's bounding-box diagonal reaches target_length. Diagonal alone isn't
+    a safe stopping test: a single randomly-chosen face can be elongated
+    enough that its own bbox diagonal already satisfies a 20-30mm target,
+    leaving a 1-face region that reports a large "length" while covering only
+    ~30mm^2 of real surface (a real 24mm-diameter disk needs ~460mm^2, i.e.
+    ~15 faces at this mesh's median face size) -- exactly what let
+    max_length_mm=30 keep producing single-face, imperceptible defects.
+    Area is the metric that actually corresponds to "how big a hole looks."
 
     frontier_list/frontier_set together let us pick a uniformly random frontier
     face and remove it in O(1) (swap-with-last-and-pop), instead of rebuilding
@@ -56,11 +69,13 @@ def _grow_hole(seed, adjacency, faces, vertices, target_length, already_removed,
     seed_verts = faces[seed]
     bbox_min = vertices[seed_verts].min(axis=0)
     bbox_max = vertices[seed_verts].max(axis=0)
+    region_area = _face_area(vertices[seed_verts])
+    target_area = np.pi * (target_length / 2) ** 2
 
     frontier_list = [nb for nb in adjacency[seed] if nb not in already_removed]
     frontier_set = set(frontier_list)
 
-    while frontier_list and np.linalg.norm(bbox_max - bbox_min) < target_length:
+    while frontier_list and region_area < target_area:
         idx = int(rng.integers(0, len(frontier_list)))
         next_face = frontier_list[idx]
         frontier_list[idx] = frontier_list[-1]
@@ -73,15 +88,16 @@ def _grow_hole(seed, adjacency, faces, vertices, target_length, already_removed,
         new_verts = faces[next_face]
         bbox_min = np.minimum(bbox_min, vertices[new_verts].min(axis=0))
         bbox_max = np.maximum(bbox_max, vertices[new_verts].max(axis=0))
+        region_area += _face_area(vertices[new_verts])
         for nb in adjacency[next_face]:
             if nb not in region and nb not in already_removed and nb not in frontier_set:
                 frontier_list.append(nb)
                 frontier_set.add(nb)
 
-    return region, float(np.linalg.norm(bbox_max - bbox_min))
+    return region, float(np.linalg.norm(bbox_max - bbox_min)), region_area
 
 
-def apply_mesh_hole_perturbation(
+def apply_mesh_discontinuity_perturbation(
     mesh: Mesh,
     ground_truth: GroundTruth,
     rng: np.random.Generator,
@@ -89,15 +105,15 @@ def apply_mesh_hole_perturbation(
 ) -> tuple[Mesh, GroundTruth, dict]:
     report: dict = {}
 
-    if not config.mesh_hole.enabled:
+    if not config.mesh_discontinuity.enabled:
         return mesh, ground_truth, report
 
-    num_holes = int(rng.integers(config.mesh_hole.min_count, config.mesh_hole.max_count + 1))
+    num_discontinuities = int(rng.integers(config.mesh_discontinuity.min_count, config.mesh_discontinuity.max_count + 1))
 
-    if num_holes == 0:
+    if num_discontinuities == 0:
         report.update({
-            "num_holes": 0,
-            "holes": [],
+            "num_discontinuities": 0,
+            "discontinuities": [],
             "boundary_edge_count": 0,
             "boundary_edges": [],
         })
@@ -107,8 +123,8 @@ def apply_mesh_hole_perturbation(
     adjacency, edge_to_faces = _build_face_adjacency(mesh.faces)
 
     removed: set[int] = set()
-    holes_report = []
-    for _ in range(num_holes):
+    discontinuities_report = []
+    for _ in range(num_discontinuities):
         if len(removed) >= n_faces:
             break
         # Rejection sampling: uniformly random face not yet removed, without
@@ -116,18 +132,19 @@ def apply_mesh_hole_perturbation(
         seed = int(rng.integers(0, n_faces))
         while seed in removed:
             seed = int(rng.integers(0, n_faces))
-        target_length = float(rng.uniform(0, config.mesh_hole.max_length_mm))
-        region, actual_length = _grow_hole(seed, adjacency, mesh.faces, mesh.vertices, target_length, removed, rng)
+        target_length = float(rng.uniform(0, config.mesh_discontinuity.max_length_mm))
+        region, actual_length, actual_area = _grow_discontinuity(seed, adjacency, mesh.faces, mesh.vertices, target_length, removed, rng)
         removed |= region
-        holes_report.append({
+        discontinuities_report.append({
             "target_length_mm": target_length,
             "actual_length_mm": actual_length,
             "face_count": len(region),
+            "actual_area_mm2": actual_area,
         })
 
-    # Boundary edges of the new holes: previously shared by exactly 2 faces,
-    # now exactly one of those two faces has been removed. (Technically these
-    # are open-boundary edges, not non-manifold edges in the strict sense.)
+    # Boundary edges of the new discontinuities: previously shared by exactly 2
+    # faces, now exactly one of those two faces has been removed. (Technically
+    # these are open-boundary edges, not non-manifold edges in the strict sense.)
     boundary_edges = []
     for (v0, v1), face_pair in edge_to_faces.items():
         if len(face_pair) == 2:
@@ -141,8 +158,8 @@ def apply_mesh_hole_perturbation(
     new_faces = mesh.faces[kept_mask]
 
     report.update({
-        "num_holes": num_holes,
-        "holes": holes_report,
+        "num_discontinuities": num_discontinuities,
+        "discontinuities": discontinuities_report,
         "boundary_edge_count": len(boundary_edges),
         "boundary_edges": boundary_edges,
     })

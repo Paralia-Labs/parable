@@ -10,10 +10,9 @@ from paradigm.api import write_stl
 from parable.config import load_config
 from parable.generators.openlimbtt_adapter import generate_clean_limb
 from parable.perturbations.pose import apply_pose_perturbation
-from parable.perturbations.isotropic_scale import apply_isotropic_scale_perturbation
 from parable.perturbations.mesh_decimation import apply_mesh_decimation_perturbation
-from parable.perturbations.mesh_hole import apply_mesh_hole_perturbation
-from parable.perturbations.mesh_duplicate_faces import apply_mesh_duplicate_faces_perturbation
+from parable.perturbations.mesh_discontinuity import apply_mesh_discontinuity_perturbation
+from parable.perturbations.mesh_duplicate_boundary import apply_mesh_duplicate_boundary_perturbation
 from parable.perturbations.gaussian_surface_noise import apply_gaussian_surface_noise_perturbation
 from parable.runners.paradigm_adapter import run_paradigm
 from parable.evaluation.metrics import evaluate_case
@@ -25,16 +24,24 @@ from parable.sweep_config import SweepConfig, expand_sweep, _seeds_for_slot
 from parable.types import CasePaths, GroundTruth, SyntheticCase
 
 
+def _mean_actual_length_mm(items: list[dict]) -> float | None:
+    """Mean of actual_length_mm across a case's discontinuities/duplicate
+    boundaries -- the per-case aggregate severity shown as "avg ... size" in
+    the viewer, distinct from each item's own individual actual_length_mm."""
+    if not items:
+        return None
+    return sum(item["actual_length_mm"] for item in items) / len(items)
+
+
 def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CasePaths:
     case_dir = run_dir / "cases" / case_id
     return CasePaths(
         case_dir=case_dir,
         clean_mesh=case_dir / "clean_mesh.stl",
         pose_mesh=case_dir / "perturbed_pose.stl",
-        scale_mesh=case_dir / "perturbed_scale.stl",
         decimation_mesh=case_dir / "perturbed_decimation.stl",
-        mesh_hole_mesh=case_dir / "perturbed_mesh_hole.stl",
-        mesh_duplicate_faces_mesh=case_dir / "perturbed_mesh_duplicate_faces.stl",
+        mesh_discontinuity_mesh=case_dir / "perturbed_mesh_discontinuity.stl",
+        mesh_duplicate_boundary_mesh=case_dir / "perturbed_mesh_duplicate_boundary.stl",
         perturbed_mesh=case_dir / "perturbed_mesh.stl",
         paradigm_result=case_dir / "paradigm_result.json",
         metrics=case_dir / "metrics.json",
@@ -46,31 +53,31 @@ def build_case_paths(run_dir: Path, case_id: str, save_bone_mesh: bool) -> CaseP
 
 def _run_one_case(
     run_dir: Path, case_id: str,
-    shape_seed: int, pose_seed: int, scale_seed: int, noise_seed: int, decimation_seed: int, mesh_hole_seed: int,
-    mesh_duplicate_faces_seed: int,
+    shape_seed: int, pose_seed: int, noise_seed: int, decimation_seed: int, mesh_discontinuity_seed: int,
+    mesh_duplicate_boundary_seed: int,
     cfg,
     case_index: int = 0,
-    baseline_cache: dict[tuple[int, int, int], dict] | None = None,
+    baseline_cache: dict[tuple[int, int], dict] | None = None,
 ) -> dict:
     pose_rng = np.random.default_rng(pose_seed)
-    scale_rng = np.random.default_rng(scale_seed)
     noise_rng = np.random.default_rng(noise_seed)
     decimation_rng = np.random.default_rng(decimation_seed)
-    mesh_hole_rng = np.random.default_rng(mesh_hole_seed)
-    mesh_duplicate_faces_rng = np.random.default_rng(mesh_duplicate_faces_seed)
+    mesh_discontinuity_rng = np.random.default_rng(mesh_discontinuity_seed)
+    mesh_duplicate_boundary_rng = np.random.default_rng(mesh_duplicate_boundary_seed)
     paths = build_case_paths(run_dir, case_id, cfg.shape.save_bone_mesh)
 
     clean_mesh, pca_coefficients = generate_clean_limb(paths.clean_mesh, shape_seed, paths.bone_mesh)
     gt = GroundTruth(shape_pca_coefficients=pca_coefficients.tolist())
 
     posed, gt, pose_report = apply_pose_perturbation(clean_mesh, gt, pose_rng, cfg.perturbations)
-    scaled, gt, scale_report = apply_isotropic_scale_perturbation(posed, gt, scale_rng, cfg.perturbations)
     decimated, gt, decimation_report = apply_mesh_decimation_perturbation(
-        scaled, gt, decimation_rng, cfg.perturbations,
+        posed, gt, decimation_rng, cfg.perturbations,
     )
-    holed, gt, mesh_hole_report = apply_mesh_hole_perturbation(decimated, gt, mesh_hole_rng, cfg.perturbations)
-    duplicated, gt, mesh_duplicate_faces_report = apply_mesh_duplicate_faces_perturbation(
-        holed, gt, mesh_duplicate_faces_rng, cfg.perturbations,
+    with_discontinuities, gt, mesh_discontinuity_report = apply_mesh_discontinuity_perturbation(
+        decimated, gt, mesh_discontinuity_rng, cfg.perturbations,
+    )
+    duplicated, gt, mesh_duplicate_boundary_report = apply_mesh_duplicate_boundary_perturbation(
+        with_discontinuities, gt, mesh_duplicate_boundary_rng, cfg.perturbations,
     )
     final_mesh, gt, noise_report = apply_gaussian_surface_noise_perturbation(
         duplicated, gt, noise_rng, cfg.perturbations,
@@ -83,17 +90,15 @@ def _run_one_case(
     write_stl(final_mesh, str(paths.perturbed_mesh))
     if cfg.shape.save_perturbation_intermediates:
         write_stl(posed, str(paths.pose_mesh))
-        write_stl(scaled, str(paths.scale_mesh))
         write_stl(decimated, str(paths.decimation_mesh))
-        write_stl(holed, str(paths.mesh_hole_mesh))
-        write_stl(duplicated, str(paths.mesh_duplicate_faces_mesh))
+        write_stl(with_discontinuities, str(paths.mesh_discontinuity_mesh))
+        write_stl(duplicated, str(paths.mesh_duplicate_boundary_mesh))
 
     defect_report = {
         "pose": pose_report,
-        "isotropic_scale": scale_report,
         "mesh_decimation": decimation_report,
-        "mesh_hole": mesh_hole_report,
-        "mesh_duplicate_faces": mesh_duplicate_faces_report,
+        "mesh_discontinuity": mesh_discontinuity_report,
+        "mesh_duplicate_boundary": mesh_duplicate_boundary_report,
         "gaussian_surface_noise": noise_report,
     }
 
@@ -101,11 +106,10 @@ def _run_one_case(
         case_id=case_id,
         shape_seed=shape_seed,
         pose_seed=pose_seed,
-        scale_seed=scale_seed,
         noise_seed=noise_seed,
         decimation_seed=decimation_seed,
-        mesh_hole_seed=mesh_hole_seed,
-        mesh_duplicate_faces_seed=mesh_duplicate_faces_seed,
+        mesh_discontinuity_seed=mesh_discontinuity_seed,
+        mesh_duplicate_boundary_seed=mesh_duplicate_boundary_seed,
         paths=paths,
         ground_truth=gt,
         defect_report=defect_report,
@@ -136,7 +140,7 @@ def _run_one_case(
         # Skip the baseline invocation entirely when no non-invertible
         # perturbation actually touched the mesh -- an empty report dict is
         # exactly what a disabled perturbation returns (see perturbations/
-        # *.py's established convention), so this means `scaled` and
+        # *.py's established convention), so this means `posed` and
         # `final_mesh` are byte-identical, and a second full pipeline
         # invocation would just recompute an already-known, uninformative
         # zero-diff result. parable's own default PerturbationConfig has
@@ -146,30 +150,30 @@ def _run_one_case(
         # slow. A severity-0 case in a SweepConfig marginal sweep still has
         # enabled=True (report non-empty, sigma recorded as 0.0), so this
         # still correctly computes that dose-response curve's zero point.
-        non_invertible_applied = bool(decimation_report) or bool(mesh_hole_report) or bool(mesh_duplicate_faces_report) or bool(noise_report)
+        non_invertible_applied = bool(decimation_report) or bool(mesh_discontinuity_report) or bool(mesh_duplicate_boundary_report) or bool(noise_report)
 
         if non_invertible_applied:
-            # The clean baseline for field-consistency comparison is `scaled`
-            # -- the mesh after pose+scale but before any non-invertible
-            # defect -- not the original pre-perturbation mesh. paradigm
-            # PCA-realigns every mesh to a canonical frame as its own first
-            # pipeline stage, so dR lives in that canonical frame already;
-            # `scaled` is what isolates exactly the non-invertible defects'
-            # effect on the field. See parable/CLAUDE.md's "Validation
-            # metrics -- implemented".
+            # The clean baseline for field-consistency comparison is `posed`
+            # -- the mesh after pose but before any non-invertible defect --
+            # not the original pre-perturbation mesh. paradigm PCA-realigns
+            # every mesh to a canonical frame as its own first pipeline
+            # stage, so dR lives in that canonical frame already; `posed` is
+            # what isolates exactly the non-invertible defects' effect on
+            # the field. See parable/CLAUDE.md's "Validation metrics --
+            # implemented".
             #
-            # `scaled` depends only on shape_seed/pose_seed/scale_seed (and
-            # the pose/scale perturbation config, unchanged across one
-            # perturbation's whole sweep) -- so for a sweep, sibling cases at
-            # the same seed_index (sweep_config.py's blocked/paired seeding)
-            # produce a byte-identical `scaled` mesh and therefore a
-            # byte-identical baseline result. baseline_cache, when given,
-            # lets those siblings skip the second run_paradigm call entirely
-            # -- the expensive part -- and just copy the already-computed
+            # `posed` depends only on shape_seed/pose_seed (and the pose
+            # perturbation config, unchanged across one perturbation's whole
+            # sweep) -- so for a sweep, sibling cases at the same seed_index
+            # (sweep_config.py's blocked/paired seeding) produce a
+            # byte-identical `posed` mesh and therefore a byte-identical
+            # baseline result. baseline_cache, when given, lets those
+            # siblings skip the second run_paradigm call entirely -- the
+            # expensive part -- and just copy the already-computed
             # heatmap.json into their own expected path instead.
             baseline_case_id = f"{case_id}_baseline"
             baseline_heatmap_path = intermediates_dir / f"{baseline_case_id}_heatmap.json"
-            seed_key = (shape_seed, pose_seed, scale_seed)
+            seed_key = (shape_seed, pose_seed)
             cached = baseline_cache.get(seed_key) if baseline_cache is not None else None
 
             if cached is not None:
@@ -179,7 +183,7 @@ def _run_one_case(
                     shutil.copy2(cached["heatmap_path"], baseline_heatmap_path)
             else:
                 baseline_result = run_paradigm(
-                    mesh=scaled, case_id=baseline_case_id, mode="api",
+                    mesh=posed, case_id=baseline_case_id, mode="api",
                     save_intermediates=True, output_dir=intermediates_dir,
                     sdf_backend=cfg.paradigm.sdf_backend,
                 )
@@ -225,23 +229,17 @@ def _run_one_case(
         "case_id": case_id,
         "shape_seed": shape_seed,
         "pose_seed": pose_seed,
-        "scale_seed": scale_seed,
         "noise_seed": noise_seed,
         "decimation_seed": decimation_seed,
-        "mesh_hole_seed": mesh_hole_seed,
-        "mesh_duplicate_faces_seed": mesh_duplicate_faces_seed,
+        "mesh_discontinuity_seed": mesh_discontinuity_seed,
+        "mesh_duplicate_boundary_seed": mesh_duplicate_boundary_seed,
         "rotation_degrees": pose_report.get("rotation_degrees"),
         "translation_mm": pose_report.get("translation_mm"),
-        "scale_factor": scale_report.get("scale_factor"),
         "decimation_reduction": decimation_report.get("reduction"),
-        "mesh_hole_count": mesh_hole_report.get("num_holes"),
-        "mesh_hole_max_length_mm": max(
-            (h["actual_length_mm"] for h in mesh_hole_report.get("holes", [])), default=None,
-        ),
-        "mesh_duplicate_faces_count": mesh_duplicate_faces_report.get("num_duplicates"),
-        "mesh_duplicate_faces_max_length_mm": max(
-            (d["actual_length_mm"] for d in mesh_duplicate_faces_report.get("duplicates", [])), default=None,
-        ),
+        "mesh_discontinuity_count": mesh_discontinuity_report.get("num_discontinuities"),
+        "mesh_discontinuity_avg_length_mm": _mean_actual_length_mm(mesh_discontinuity_report.get("discontinuities", [])),
+        "mesh_duplicate_boundary_count": mesh_duplicate_boundary_report.get("num_duplicate_boundaries"),
+        "mesh_duplicate_boundary_avg_length_mm": _mean_actual_length_mm(mesh_duplicate_boundary_report.get("duplicate_boundaries", [])),
         "noise_sigma_mm": noise_report.get("sigma_mm"),
         "success": evaluation.success,
         "origin_error_mm": evaluation.origin_error_mm,
@@ -294,16 +292,15 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
         case_id = f"case_{idx + 1:06d}"
         shape_seed = int(master_rng.integers(0, 2**31 - 1))
         pose_seed = int(master_rng.integers(0, 2**31 - 1))
-        scale_seed = int(master_rng.integers(0, 2**31 - 1))
         noise_seed = int(master_rng.integers(0, 2**31 - 1))
         decimation_seed = int(master_rng.integers(0, 2**31 - 1))
-        mesh_hole_seed = int(master_rng.integers(0, 2**31 - 1))
-        mesh_duplicate_faces_seed = int(master_rng.integers(0, 2**31 - 1))
+        mesh_discontinuity_seed = int(master_rng.integers(0, 2**31 - 1))
+        mesh_duplicate_boundary_seed = int(master_rng.integers(0, 2**31 - 1))
 
         try:
             row = _run_one_case(
-                run_dir, case_id, shape_seed, pose_seed, scale_seed, noise_seed, decimation_seed, mesh_hole_seed,
-                mesh_duplicate_faces_seed, cfg, case_index=idx,
+                run_dir, case_id, shape_seed, pose_seed, noise_seed, decimation_seed, mesh_discontinuity_seed,
+                mesh_duplicate_boundary_seed, cfg, case_index=idx,
             )
         except Exception as exc:
             # One case's unexpected failure shouldn't abort the rest of the
@@ -313,19 +310,17 @@ def run_config(cfg, on_progress=None, should_cancel=None) -> Path:
                 "case_id": case_id,
                 "shape_seed": shape_seed,
                 "pose_seed": pose_seed,
-                "scale_seed": scale_seed,
                 "noise_seed": noise_seed,
                 "decimation_seed": decimation_seed,
-                "mesh_hole_seed": mesh_hole_seed,
-                "mesh_duplicate_faces_seed": mesh_duplicate_faces_seed,
+                "mesh_discontinuity_seed": mesh_discontinuity_seed,
+                "mesh_duplicate_boundary_seed": mesh_duplicate_boundary_seed,
                 "rotation_degrees": None,
                 "translation_mm": None,
-                "scale_factor": None,
                 "decimation_reduction": None,
-                "mesh_hole_count": None,
-                "mesh_hole_max_length_mm": None,
-                "mesh_duplicate_faces_count": None,
-                "mesh_duplicate_faces_max_length_mm": None,
+                "mesh_discontinuity_count": None,
+                "mesh_discontinuity_avg_length_mm": None,
+                "mesh_duplicate_boundary_count": None,
+                "mesh_duplicate_boundary_avg_length_mm": None,
                 "noise_sigma_mm": None,
                 "success": False,
                 "origin_error_mm": None,
@@ -376,12 +371,12 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
     cases = expand_sweep(sweep)
     run_dir = sweep.output_root / sweep.run_id
     manifest_path = run_dir / "manifest.csv"
-    # Keyed by (shape_seed, pose_seed, scale_seed) -- see _run_one_case's own
-    # comment on baseline_cache. Shared across the whole sweep, not per
-    # perturbation: blocked/paired seeding reuses the same seed_index (and
-    # therefore the same seed tuple) across every perturbation's sweep at a
-    # given replicate slot, not just within one perturbation's own levels.
-    baseline_cache: dict[tuple[int, int, int], dict] = {}
+    # Keyed by (shape_seed, pose_seed) -- see _run_one_case's own comment on
+    # baseline_cache. Shared across the whole sweep, not per perturbation:
+    # blocked/paired seeding reuses the same seed_index (and therefore the
+    # same seed tuple) across every perturbation's sweep at a given
+    # replicate slot, not just within one perturbation's own levels.
+    baseline_cache: dict[tuple[int, int], dict] = {}
 
     write_json(run_dir / "run_meta.json", {
         "run_id": sweep.run_id,
@@ -399,20 +394,20 @@ def run_sweep(sweep: SweepConfig, on_progress=None, should_cancel=None) -> Path:
         seeds = _seeds_for_slot(sweep.base_seed, case.seed_index)
         try:
             row = _run_one_case(
-                run_dir, case.case_id, seeds["shape_seed"], seeds["pose_seed"], seeds["scale_seed"],
-                seeds["noise_seed"], seeds["decimation_seed"], seeds["mesh_hole_seed"],
-                seeds["mesh_duplicate_faces_seed"], case.run_config, case_index=i,
+                run_dir, case.case_id, seeds["shape_seed"], seeds["pose_seed"],
+                seeds["noise_seed"], seeds["decimation_seed"], seeds["mesh_discontinuity_seed"],
+                seeds["mesh_duplicate_boundary_seed"], case.run_config, case_index=i,
                 baseline_cache=baseline_cache,
             )
         except Exception as exc:
             row = {
                 "case_id": case.case_id, "shape_seed": seeds["shape_seed"], "pose_seed": seeds["pose_seed"],
-                "scale_seed": seeds["scale_seed"], "noise_seed": seeds["noise_seed"],
-                "decimation_seed": seeds["decimation_seed"], "mesh_hole_seed": seeds["mesh_hole_seed"],
-                "mesh_duplicate_faces_seed": seeds["mesh_duplicate_faces_seed"],
-                "rotation_degrees": None, "translation_mm": None, "scale_factor": None,
-                "decimation_reduction": None, "mesh_hole_count": None, "mesh_hole_max_length_mm": None,
-                "mesh_duplicate_faces_count": None, "mesh_duplicate_faces_max_length_mm": None,
+                "noise_seed": seeds["noise_seed"],
+                "decimation_seed": seeds["decimation_seed"], "mesh_discontinuity_seed": seeds["mesh_discontinuity_seed"],
+                "mesh_duplicate_boundary_seed": seeds["mesh_duplicate_boundary_seed"],
+                "rotation_degrees": None, "translation_mm": None,
+                "decimation_reduction": None, "mesh_discontinuity_count": None, "mesh_discontinuity_avg_length_mm": None,
+                "mesh_duplicate_boundary_count": None, "mesh_duplicate_boundary_avg_length_mm": None,
                 "noise_sigma_mm": None, "success": False, "origin_error_mm": None,
                 "axis_error_degrees": None, "failure_stage": "harness", "runtime_seconds": None,
                 "cap_detected": None, "sdf_backend": sweep.paradigm.sdf_backend,

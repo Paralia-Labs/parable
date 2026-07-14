@@ -308,18 +308,16 @@
         <labeled-slider name="rotation-max" label="Rotation max (°)" min="0" max="30" step="0.5" value="30" decimals="1"></labeled-slider>
         <labeled-slider name="translation-min" label="Translation min (mm)" min="0" max="100" step="0.5" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="translation-max" label="Translation max (mm)" min="0" max="100" step="0.5" value="100" decimals="1"></labeled-slider>
-        <labeled-slider name="scale-min" label="Scale factor min" min="0.5" max="1.5" step="0.01" value="0.5" decimals="2"></labeled-slider>
-        <labeled-slider name="scale-max" label="Scale factor max" min="0.5" max="1.5" step="0.01" value="1.5" decimals="2"></labeled-slider>
         <labeled-slider name="reduction-min" label="Decimation reduction min" min="0" max="1" step="0.05" value="0" decimals="2"></labeled-slider>
         <labeled-slider name="reduction-max" label="Decimation reduction max" min="0" max="1" step="0.05" value="1" decimals="2"></labeled-slider>
-        <labeled-slider name="hole-count-min" label="Hole count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
-        <labeled-slider name="hole-count-max" label="Hole count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
-        <labeled-slider name="hole-length-min" label="Hole length min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
-        <labeled-slider name="hole-length-max" label="Hole length max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
-        <labeled-slider name="duplicate-count-min" label="Duplicate count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
-        <labeled-slider name="duplicate-count-max" label="Duplicate count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
-        <labeled-slider name="duplicate-length-min" label="Duplicate length min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
-        <labeled-slider name="duplicate-length-max" label="Duplicate length max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
+        <labeled-slider name="discontinuity-count-min" label="Discontinuity count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
+        <labeled-slider name="discontinuity-count-max" label="Discontinuity count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
+        <labeled-slider name="discontinuity-length-min" label="Avg discontinuity size min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="discontinuity-length-max" label="Avg discontinuity size max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
+        <labeled-slider name="duplicate-boundary-count-min" label="Duplicate boundary count min" min="0" max="3" step="1" value="0" decimals="0"></labeled-slider>
+        <labeled-slider name="duplicate-boundary-count-max" label="Duplicate boundary count max" min="0" max="3" step="1" value="3" decimals="0"></labeled-slider>
+        <labeled-slider name="duplicate-boundary-length-min" label="Avg duplicate boundary size min (mm)" min="0" max="10" step="0.5" value="0" decimals="1"></labeled-slider>
+        <labeled-slider name="duplicate-boundary-length-max" label="Avg duplicate boundary size max (mm)" min="0" max="10" step="0.5" value="10" decimals="1"></labeled-slider>
         <labeled-slider name="noise-min" label="Noise sigma min (mm)" min="0" max="5" step="0.1" value="0" decimals="1"></labeled-slider>
         <labeled-slider name="noise-max" label="Noise sigma max (mm)" min="0" max="5" step="0.1" value="5" decimals="1"></labeled-slider>
       </div>
@@ -338,12 +336,11 @@
           <option value="worst_axis">Worst axis error</option>
           <option value="largest_rotation">Largest rotation</option>
           <option value="largest_translation">Largest translation</option>
-          <option value="largest_scale_delta">Largest scale delta</option>
           <option value="largest_decimation">Largest decimation</option>
-          <option value="largest_hole_count">Largest hole count</option>
-          <option value="largest_hole_length">Largest hole length</option>
-          <option value="largest_duplicate_count">Largest duplicate count</option>
-          <option value="largest_duplicate_length">Largest duplicate length</option>
+          <option value="largest_discontinuity_count">Largest discontinuity count</option>
+          <option value="largest_discontinuity_length">Largest avg discontinuity size</option>
+          <option value="largest_duplicate_boundary_count">Largest duplicate boundary count</option>
+          <option value="largest_duplicate_boundary_length">Largest avg duplicate boundary size</option>
           <option value="largest_noise">Largest noise sigma</option>
           <option value="runtime">Runtime (slowest first)</option>
           <option value="case_id">Case ID</option>
@@ -437,19 +434,6 @@
           </label>
         </div>
 
-        <div class="rail-heading">Isotropic scale perturbation</div>
-        <div class="perturb-row">
-          <chip-toggle data-key="isotropic_scale_enabled">enabled</chip-toggle>
-          <label class="cs-input-group" style="flex:1;">
-            <span class="cs-input-label">Min factor</span>
-            <input class="cs-input" type="number" name="isotropic_scale_min_factor" value="0.95" step="0.01">
-          </label>
-          <label class="cs-input-group" style="flex:1;">
-            <span class="cs-input-label">Max factor</span>
-            <input class="cs-input" type="number" name="isotropic_scale_max_factor" value="1.05" step="0.01">
-          </label>
-        </div>
-
         <div class="rail-heading">Mesh decimation perturbation</div>
         <div class="perturb-row">
           <chip-toggle data-key="mesh_decimation_enabled">enabled</chip-toggle>
@@ -463,37 +447,37 @@
           </label>
         </div>
 
-        <div class="rail-heading">Mesh hole perturbation</div>
+        <div class="rail-heading">Discontinuity perturbation</div>
         <div class="perturb-row">
-          <chip-toggle data-key="mesh_hole_enabled">enabled</chip-toggle>
+          <chip-toggle data-key="mesh_discontinuity_enabled">enabled</chip-toggle>
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Min count</span>
-            <input class="cs-input" type="number" name="mesh_hole_min_count" value="0" step="1">
+            <input class="cs-input" type="number" name="mesh_discontinuity_min_count" value="0" step="1">
           </label>
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Max count</span>
-            <input class="cs-input" type="number" name="mesh_hole_max_count" value="3" step="1">
+            <input class="cs-input" type="number" name="mesh_discontinuity_max_count" value="3" step="1">
           </label>
           <label class="cs-input-group" style="flex:1;">
-            <span class="cs-input-label">Max length (mm)</span>
-            <input class="cs-input" type="number" name="mesh_hole_max_length_mm" value="10.0" step="0.5">
+            <span class="cs-input-label">Max discontinuity size (mm)</span>
+            <input class="cs-input" type="number" name="mesh_discontinuity_max_length_mm" value="10.0" step="0.5">
           </label>
         </div>
 
-        <div class="rail-heading">Mesh duplicate faces perturbation</div>
+        <div class="rail-heading">Duplicate boundary perturbation</div>
         <div class="perturb-row">
-          <chip-toggle data-key="mesh_duplicate_faces_enabled">enabled</chip-toggle>
+          <chip-toggle data-key="mesh_duplicate_boundary_enabled">enabled</chip-toggle>
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Min count</span>
-            <input class="cs-input" type="number" name="mesh_duplicate_faces_min_count" value="0" step="1">
+            <input class="cs-input" type="number" name="mesh_duplicate_boundary_min_count" value="0" step="1">
           </label>
           <label class="cs-input-group" style="flex:1;">
             <span class="cs-input-label">Max count</span>
-            <input class="cs-input" type="number" name="mesh_duplicate_faces_max_count" value="3" step="1">
+            <input class="cs-input" type="number" name="mesh_duplicate_boundary_max_count" value="3" step="1">
           </label>
           <label class="cs-input-group" style="flex:1;">
-            <span class="cs-input-label">Max length (mm)</span>
-            <input class="cs-input" type="number" name="mesh_duplicate_faces_max_length_mm" value="10.0" step="0.5">
+            <span class="cs-input-label">Max duplicate boundary size (mm)</span>
+            <input class="cs-input" type="number" name="mesh_duplicate_boundary_max_length_mm" value="10.0" step="0.5">
           </label>
         </div>
 
@@ -613,7 +597,7 @@
           grid otherwise (e.g. rotation/translation-only cases, which score by origin/axis error
           instead) — read this first for which perturbations are causing the most error and which are
           safest. <strong>Defect similarity (UMAP)</strong> below places one point per case by its
-          combined defect profile (rotation, translation, scale, decimation, holes, duplicates, noise)
+          combined defect profile (rotation, translation, decimation, discontinuities, duplicate boundaries, noise)
           — cases with similar defects sit near each other — and answers a different question: whether
           certain <em>combinations</em> of defects tend to co-occur and cluster into recognizable
           failure modes, structure a per-perturbation ranking can't show. Only clusters averaging
@@ -653,8 +637,8 @@
         <div class="legend">
           <span><span class="dot" style="background:#4fd6a0"></span>ground truth</span>
           <span><span class="dot" style="background:#ff7a45"></span>recovered</span>
-          <span><span class="dot" style="background:#ff00ff"></span>boundary edge</span>
-          <span><span class="dot" style="background:#00ffff"></span>duplicate faces</span>
+          <span><span class="dot" style="background:#ff00ff"></span>discontinuity boundary</span>
+          <span><span class="dot" style="background:#00ffff"></span>duplicate boundary</span>
         </div>
       </div>
       <div class="detail-sections" id="detail-sections"></div>
@@ -1237,12 +1221,11 @@ function normalizeRow(headers, cells) {
     rotation_degrees: num(obj.rotation_degrees),
     translation_mm: vec,
     translation_mm_magnitude: vec ? Math.hypot(vec[0], vec[1], vec[2]) : null,
-    scale_factor: num(obj.scale_factor),
     decimation_reduction: num(obj.decimation_reduction),
-    mesh_hole_count: num(obj.mesh_hole_count),
-    mesh_hole_max_length_mm: num(obj.mesh_hole_max_length_mm),
-    mesh_duplicate_faces_count: num(obj.mesh_duplicate_faces_count),
-    mesh_duplicate_faces_max_length_mm: num(obj.mesh_duplicate_faces_max_length_mm),
+    mesh_discontinuity_count: num(obj.mesh_discontinuity_count),
+    mesh_discontinuity_avg_length_mm: num(obj.mesh_discontinuity_avg_length_mm),
+    mesh_duplicate_boundary_count: num(obj.mesh_duplicate_boundary_count),
+    mesh_duplicate_boundary_avg_length_mm: num(obj.mesh_duplicate_boundary_avg_length_mm),
     noise_sigma_mm: num(obj.noise_sigma_mm),
     // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
@@ -1402,6 +1385,16 @@ function renderHeatmapThumbnailDataURL(geometry, isLight, size = 260) {
 // extra CDN dependency for OrbitControls).
 function makeOrbit(camera, dom, target) {
   let az = 0.7, pol = 1.15, rad = 240;
+  // Scroll-zoom bounds, tied to each case's own auto-fit distance (set in
+  // fitTo below) rather than an absolute unit range -- same "no absolute
+  // floor" reasoning as computeFit/fitTo's own radius floor, since meshes
+  // here span meter-scale to hundreds-of-mm-scale depending on the source.
+  // Without a zoom control at all, a real but small defect (a 20-30mm
+  // discontinuity on a ~300mm limb) is stuck at whole-mesh-fit framing and
+  // reads as an imperceptible speck -- confirmed by screenshotting a case
+  // with known, face-count-verified discontinuities: invisible at the fixed fit
+  // distance, unmistakable once zoomed in close.
+  let minRad = 1e-3, maxRad = 1e6;
   let dragging = false, px = 0, py = 0;
   const apply = () => {
     camera.position.set(
@@ -1419,6 +1412,13 @@ function makeOrbit(camera, dom, target) {
     pol = Math.max(0.15, Math.min(Math.PI - 0.15, pol - (e.clientY - py) * 0.008));
     px = e.clientX; py = e.clientY; apply();
   });
+  dom.addEventListener("wheel", e => {
+    e.preventDefault();
+    // Exponential (multiplicative) step so zoom feels consistent whether
+    // already close in or still far out, unlike a fixed additive delta.
+    rad = Math.max(minRad, Math.min(maxRad, rad * Math.exp(e.deltaY * 0.001)));
+    apply();
+  }, { passive: false });
   apply();
   return {
     fitTo(center, radius) {
@@ -1426,6 +1426,12 @@ function makeOrbit(camera, dom, target) {
       // Same meter-scale note as computeFit(): the floor only needs to guard
       // against a literal zero radius, not assume a "hundreds of units" mesh.
       rad = Math.max(1e-3, radius / Math.tan(Math.PI / 8) * 1.3);
+      // Re-derive the zoom range from this case's own fit distance every
+      // time a new case loads -- lets scroll zoom in ~20x closer than the
+      // initial whole-mesh framing (close enough to inspect a small
+      // discontinuity/duplicate-boundary patch) and out to ~6x farther.
+      minRad = rad * 0.05;
+      maxRad = rad * 6;
       apply();
     },
   };
@@ -1451,7 +1457,7 @@ function addAxisMarker(scene, origin, axis, color, length) {
   return [sphere, arrow];
 }
 
-// mesh_hole's boundary_edges (and mesh_duplicate_faces' duplicate_boundary_edges)
+// mesh_discontinuity's boundary_edges (and mesh_duplicate_boundary's duplicate_boundary_edges)
 // are raw coordinate pairs (not vertex indices -- STLLoader produces a
 // non-indexed triangle soup, so indices from parable's internal Mesh wouldn't
 // correspond to anything here).
@@ -1484,9 +1490,9 @@ class RunTab {
     this._umapComputing = false;
     this.dataBounds = {
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
-      holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
-      duplicateCountMin: 0, duplicateCountMax: 3, duplicateLengthMin: 0, duplicateLengthMax: 10,
+      decimationMin: 0, decimationMax: 1,
+      discontinuityCountMin: 0, discontinuityCountMax: 3, discontinuityLengthMin: 0, discontinuityLengthMax: 10,
+      duplicateBoundaryCountMin: 0, duplicateBoundaryCountMax: 3, duplicateBoundaryLengthMin: 0, duplicateBoundaryLengthMax: 10,
       noiseSigmaMin: 0, noiseSigmaMax: 5,
     };
     this.failureStages = [];
@@ -1495,9 +1501,9 @@ class RunTab {
     this.filters = {
       status: new Set(["pass", "near", "fail", "stub"]),
       rotationMin: 0, rotationMax: 30, translationMin: 0, translationMax: 100,
-      scaleFactorMin: 0.5, scaleFactorMax: 1.5, decimationMin: 0, decimationMax: 1,
-      holeCountMin: 0, holeCountMax: 3, holeLengthMin: 0, holeLengthMax: 10,
-      duplicateCountMin: 0, duplicateCountMax: 3, duplicateLengthMin: 0, duplicateLengthMax: 10,
+      decimationMin: 0, decimationMax: 1,
+      discontinuityCountMin: 0, discontinuityCountMax: 3, discontinuityLengthMin: 0, discontinuityLengthMax: 10,
+      duplicateBoundaryCountMin: 0, duplicateBoundaryCountMax: 3, duplicateBoundaryLengthMin: 0, duplicateBoundaryLengthMax: 10,
       noiseSigmaMin: 0, noiseSigmaMax: 5,
       failureStage: "",
     };
@@ -1550,30 +1556,27 @@ async function loadRunData(tab) {
 
     const rotations = tab.allRows.map(r => r.rotation_degrees).filter(v => v !== null).map(Math.abs);
     const translations = tab.allRows.map(r => r.translation_mm_magnitude).filter(v => v !== null);
-    const scaleFactors = tab.allRows.map(r => r.scale_factor).filter(v => v !== null);
     const decimations = tab.allRows.map(r => r.decimation_reduction).filter(v => v !== null);
-    const holeCounts = tab.allRows.map(r => r.mesh_hole_count).filter(v => v !== null);
-    const holeLengths = tab.allRows.map(r => r.mesh_hole_max_length_mm).filter(v => v !== null);
-    const duplicateCounts = tab.allRows.map(r => r.mesh_duplicate_faces_count).filter(v => v !== null);
-    const duplicateLengths = tab.allRows.map(r => r.mesh_duplicate_faces_max_length_mm).filter(v => v !== null);
+    const discontinuityCounts = tab.allRows.map(r => r.mesh_discontinuity_count).filter(v => v !== null);
+    const discontinuityLengths = tab.allRows.map(r => r.mesh_discontinuity_avg_length_mm).filter(v => v !== null);
+    const duplicateBoundaryCounts = tab.allRows.map(r => r.mesh_duplicate_boundary_count).filter(v => v !== null);
+    const duplicateBoundaryLengths = tab.allRows.map(r => r.mesh_duplicate_boundary_avg_length_mm).filter(v => v !== null);
     const noiseSigmas = tab.allRows.map(r => r.noise_sigma_mm).filter(v => v !== null);
     tab.dataBounds = {
       rotationMin: rotations.length ? Math.min(...rotations) : 0,
       rotationMax: rotations.length ? Math.max(...rotations) : 30,
       translationMin: translations.length ? Math.min(...translations) : 0,
       translationMax: translations.length ? Math.max(...translations) : 100,
-      scaleFactorMin: scaleFactors.length ? Math.min(...scaleFactors) : 0.5,
-      scaleFactorMax: scaleFactors.length ? Math.max(...scaleFactors) : 1.5,
       decimationMin: decimations.length ? Math.min(...decimations) : 0,
       decimationMax: decimations.length ? Math.max(...decimations) : 1,
-      holeCountMin: holeCounts.length ? Math.min(...holeCounts) : 0,
-      holeCountMax: holeCounts.length ? Math.max(...holeCounts) : 3,
-      holeLengthMin: holeLengths.length ? Math.min(...holeLengths) : 0,
-      holeLengthMax: holeLengths.length ? Math.max(...holeLengths) : 10,
-      duplicateCountMin: duplicateCounts.length ? Math.min(...duplicateCounts) : 0,
-      duplicateCountMax: duplicateCounts.length ? Math.max(...duplicateCounts) : 3,
-      duplicateLengthMin: duplicateLengths.length ? Math.min(...duplicateLengths) : 0,
-      duplicateLengthMax: duplicateLengths.length ? Math.max(...duplicateLengths) : 10,
+      discontinuityCountMin: discontinuityCounts.length ? Math.min(...discontinuityCounts) : 0,
+      discontinuityCountMax: discontinuityCounts.length ? Math.max(...discontinuityCounts) : 3,
+      discontinuityLengthMin: discontinuityLengths.length ? Math.min(...discontinuityLengths) : 0,
+      discontinuityLengthMax: discontinuityLengths.length ? Math.max(...discontinuityLengths) : 10,
+      duplicateBoundaryCountMin: duplicateBoundaryCounts.length ? Math.min(...duplicateBoundaryCounts) : 0,
+      duplicateBoundaryCountMax: duplicateBoundaryCounts.length ? Math.max(...duplicateBoundaryCounts) : 3,
+      duplicateBoundaryLengthMin: duplicateBoundaryLengths.length ? Math.min(...duplicateBoundaryLengths) : 0,
+      duplicateBoundaryLengthMax: duplicateBoundaryLengths.length ? Math.max(...duplicateBoundaryLengths) : 10,
       noiseSigmaMin: noiseSigmas.length ? Math.min(...noiseSigmas) : 0,
       noiseSigmaMax: noiseSigmas.length ? Math.max(...noiseSigmas) : 5,
     };
@@ -1581,18 +1584,16 @@ async function loadRunData(tab) {
     tab.filters.rotationMax = tab.dataBounds.rotationMax;
     tab.filters.translationMin = tab.dataBounds.translationMin;
     tab.filters.translationMax = tab.dataBounds.translationMax;
-    tab.filters.scaleFactorMin = tab.dataBounds.scaleFactorMin;
-    tab.filters.scaleFactorMax = tab.dataBounds.scaleFactorMax;
     tab.filters.decimationMin = tab.dataBounds.decimationMin;
     tab.filters.decimationMax = tab.dataBounds.decimationMax;
-    tab.filters.holeCountMin = tab.dataBounds.holeCountMin;
-    tab.filters.holeCountMax = tab.dataBounds.holeCountMax;
-    tab.filters.holeLengthMin = tab.dataBounds.holeLengthMin;
-    tab.filters.holeLengthMax = tab.dataBounds.holeLengthMax;
-    tab.filters.duplicateCountMin = tab.dataBounds.duplicateCountMin;
-    tab.filters.duplicateCountMax = tab.dataBounds.duplicateCountMax;
-    tab.filters.duplicateLengthMin = tab.dataBounds.duplicateLengthMin;
-    tab.filters.duplicateLengthMax = tab.dataBounds.duplicateLengthMax;
+    tab.filters.discontinuityCountMin = tab.dataBounds.discontinuityCountMin;
+    tab.filters.discontinuityCountMax = tab.dataBounds.discontinuityCountMax;
+    tab.filters.discontinuityLengthMin = tab.dataBounds.discontinuityLengthMin;
+    tab.filters.discontinuityLengthMax = tab.dataBounds.discontinuityLengthMax;
+    tab.filters.duplicateBoundaryCountMin = tab.dataBounds.duplicateBoundaryCountMin;
+    tab.filters.duplicateBoundaryCountMax = tab.dataBounds.duplicateBoundaryCountMax;
+    tab.filters.duplicateBoundaryLengthMin = tab.dataBounds.duplicateBoundaryLengthMin;
+    tab.filters.duplicateBoundaryLengthMax = tab.dataBounds.duplicateBoundaryLengthMax;
     tab.filters.noiseSigmaMin = tab.dataBounds.noiseSigmaMin;
     tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
@@ -1788,18 +1789,16 @@ function syncControlsToTab(tab) {
   setSlider("rotation-max", b.rotationMin, b.rotationMax, tab.filters.rotationMax);
   setSlider("translation-min", b.translationMin, b.translationMax, tab.filters.translationMin);
   setSlider("translation-max", b.translationMin, b.translationMax, tab.filters.translationMax);
-  setSlider("scale-min", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMin);
-  setSlider("scale-max", b.scaleFactorMin, b.scaleFactorMax, tab.filters.scaleFactorMax);
   setSlider("reduction-min", b.decimationMin, b.decimationMax, tab.filters.decimationMin);
   setSlider("reduction-max", b.decimationMin, b.decimationMax, tab.filters.decimationMax);
-  setSlider("hole-count-min", b.holeCountMin, b.holeCountMax, tab.filters.holeCountMin);
-  setSlider("hole-count-max", b.holeCountMin, b.holeCountMax, tab.filters.holeCountMax);
-  setSlider("hole-length-min", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMin);
-  setSlider("hole-length-max", b.holeLengthMin, b.holeLengthMax, tab.filters.holeLengthMax);
-  setSlider("duplicate-count-min", b.duplicateCountMin, b.duplicateCountMax, tab.filters.duplicateCountMin);
-  setSlider("duplicate-count-max", b.duplicateCountMin, b.duplicateCountMax, tab.filters.duplicateCountMax);
-  setSlider("duplicate-length-min", b.duplicateLengthMin, b.duplicateLengthMax, tab.filters.duplicateLengthMin);
-  setSlider("duplicate-length-max", b.duplicateLengthMin, b.duplicateLengthMax, tab.filters.duplicateLengthMax);
+  setSlider("discontinuity-count-min", b.discontinuityCountMin, b.discontinuityCountMax, tab.filters.discontinuityCountMin);
+  setSlider("discontinuity-count-max", b.discontinuityCountMin, b.discontinuityCountMax, tab.filters.discontinuityCountMax);
+  setSlider("discontinuity-length-min", b.discontinuityLengthMin, b.discontinuityLengthMax, tab.filters.discontinuityLengthMin);
+  setSlider("discontinuity-length-max", b.discontinuityLengthMin, b.discontinuityLengthMax, tab.filters.discontinuityLengthMax);
+  setSlider("duplicate-boundary-count-min", b.duplicateBoundaryCountMin, b.duplicateBoundaryCountMax, tab.filters.duplicateBoundaryCountMin);
+  setSlider("duplicate-boundary-count-max", b.duplicateBoundaryCountMin, b.duplicateBoundaryCountMax, tab.filters.duplicateBoundaryCountMax);
+  setSlider("duplicate-boundary-length-min", b.duplicateBoundaryLengthMin, b.duplicateBoundaryLengthMax, tab.filters.duplicateBoundaryLengthMin);
+  setSlider("duplicate-boundary-length-max", b.duplicateBoundaryLengthMin, b.duplicateBoundaryLengthMax, tab.filters.duplicateBoundaryLengthMax);
   setSlider("noise-min", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMin);
   setSlider("noise-max", b.noiseSigmaMin, b.noiseSigmaMax, tab.filters.noiseSigmaMax);
 
@@ -1833,28 +1832,24 @@ function applyFilters(tab, classified) {
         (row.translation_mm_magnitude < tab.filters.translationMin || row.translation_mm_magnitude > tab.filters.translationMax)) {
       return false;
     }
-    if (row.scale_factor !== null &&
-        (row.scale_factor < tab.filters.scaleFactorMin || row.scale_factor > tab.filters.scaleFactorMax)) {
-      return false;
-    }
     if (row.decimation_reduction !== null &&
         (row.decimation_reduction < tab.filters.decimationMin || row.decimation_reduction > tab.filters.decimationMax)) {
       return false;
     }
-    if (row.mesh_hole_count !== null &&
-        (row.mesh_hole_count < tab.filters.holeCountMin || row.mesh_hole_count > tab.filters.holeCountMax)) {
+    if (row.mesh_discontinuity_count !== null &&
+        (row.mesh_discontinuity_count < tab.filters.discontinuityCountMin || row.mesh_discontinuity_count > tab.filters.discontinuityCountMax)) {
       return false;
     }
-    if (row.mesh_hole_max_length_mm !== null &&
-        (row.mesh_hole_max_length_mm < tab.filters.holeLengthMin || row.mesh_hole_max_length_mm > tab.filters.holeLengthMax)) {
+    if (row.mesh_discontinuity_avg_length_mm !== null &&
+        (row.mesh_discontinuity_avg_length_mm < tab.filters.discontinuityLengthMin || row.mesh_discontinuity_avg_length_mm > tab.filters.discontinuityLengthMax)) {
       return false;
     }
-    if (row.mesh_duplicate_faces_count !== null &&
-        (row.mesh_duplicate_faces_count < tab.filters.duplicateCountMin || row.mesh_duplicate_faces_count > tab.filters.duplicateCountMax)) {
+    if (row.mesh_duplicate_boundary_count !== null &&
+        (row.mesh_duplicate_boundary_count < tab.filters.duplicateBoundaryCountMin || row.mesh_duplicate_boundary_count > tab.filters.duplicateBoundaryCountMax)) {
       return false;
     }
-    if (row.mesh_duplicate_faces_max_length_mm !== null &&
-        (row.mesh_duplicate_faces_max_length_mm < tab.filters.duplicateLengthMin || row.mesh_duplicate_faces_max_length_mm > tab.filters.duplicateLengthMax)) {
+    if (row.mesh_duplicate_boundary_avg_length_mm !== null &&
+        (row.mesh_duplicate_boundary_avg_length_mm < tab.filters.duplicateBoundaryLengthMin || row.mesh_duplicate_boundary_avg_length_mm > tab.filters.duplicateBoundaryLengthMax)) {
       return false;
     }
     if (row.noise_sigma_mm !== null &&
@@ -1879,12 +1874,11 @@ function applySort(tab, classified) {
     worst_axis: withNullsLast(r => r.axis_error_degrees),
     largest_rotation: withNullsLast(r => r.rotation_degrees === null ? null : Math.abs(r.rotation_degrees)),
     largest_translation: withNullsLast(r => r.translation_mm_magnitude),
-    largest_scale_delta: withNullsLast(r => r.scale_factor === null ? null : Math.abs(r.scale_factor - 1)),
     largest_decimation: withNullsLast(r => r.decimation_reduction),
-    largest_hole_count: withNullsLast(r => r.mesh_hole_count),
-    largest_hole_length: withNullsLast(r => r.mesh_hole_max_length_mm),
-    largest_duplicate_count: withNullsLast(r => r.mesh_duplicate_faces_count),
-    largest_duplicate_length: withNullsLast(r => r.mesh_duplicate_faces_max_length_mm),
+    largest_discontinuity_count: withNullsLast(r => r.mesh_discontinuity_count),
+    largest_discontinuity_length: withNullsLast(r => r.mesh_discontinuity_avg_length_mm),
+    largest_duplicate_boundary_count: withNullsLast(r => r.mesh_duplicate_boundary_count),
+    largest_duplicate_boundary_length: withNullsLast(r => r.mesh_duplicate_boundary_avg_length_mm),
     largest_noise: withNullsLast(r => r.noise_sigma_mm),
     runtime: withNullsLast(r => r.runtime_seconds),
     case_id: (a, b) => a.row.case_id.localeCompare(b.row.case_id),
@@ -2212,12 +2206,12 @@ function renderSeverityPanel(tab) {
 /* ==========================================================================
    UMAP defect-similarity chart (Run Overview, any run with cases) — one
    point per case, positioned by UMAP dimensionality reduction over that
-   case's defect severities (rotation, translation, scale, decimation,
-   holes, duplicates, noise) ONLY. shape_pca_coefficients (the case's
+   case's defect severities (rotation, translation, decimation,
+   discontinuities, duplicate boundaries, noise) ONLY. shape_pca_coefficients (the case's
    underlying anatomy) is available in aggregate.json's cases but
    deliberately excluded from position: measured against real case data,
    after z-scoring the 32-dim anatomy block still carries 16x the total
-   variance of the ~9-dim severity block (z-scoring equalizes each
+   variance of the ~8-dim severity block (z-scoring equalizes each
    dimension's own scale, not how many dimensions each concept gets), so
    including it made UMAP cluster "which random anatomy a case drew" rather
    than "how the algorithm handles different defects" -- the actual point
@@ -2242,21 +2236,17 @@ const UMAP_MIN_CASES = 4;
 const SEVERITY_LABELS = {
   rotation: { label: "rotation", unit: "°" },
   translation: { label: "translation", unit: "mm" },
-  scale_factor: { label: "scale", unit: "×" },
   mesh_decimation: { label: "decimation", unit: "" },
-  mesh_hole_count: { label: "holes", unit: "" },
-  mesh_hole_length: { label: "hole length", unit: "mm" },
-  mesh_duplicate_faces_count: { label: "duplicates", unit: "" },
-  mesh_duplicate_faces_length: { label: "duplicate length", unit: "mm" },
+  mesh_discontinuity_count: { label: "discontinuities", unit: "" },
+  mesh_discontinuity_length: { label: "avg discontinuity size", unit: "mm" },
+  mesh_duplicate_boundary_count: { label: "duplicate boundaries", unit: "" },
+  mesh_duplicate_boundary_length: { label: "avg duplicate boundary size", unit: "mm" },
   gaussian_surface_noise: { label: "noise", unit: "mm" },
 };
 const SEVERITY_KEYS = Object.keys(SEVERITY_LABELS);
 
-// scale_factor lives on the case itself, not in its severities dict (it
-// isn't one of the 8 sweepable dose-response axes) -- this is the one
-// lookup site that needs to know that, everything else just calls this.
 function severityValue(c, key) {
-  return key === "scale_factor" ? (c.scale_factor ?? 1) : ((c.severities && c.severities[key]) ?? 0);
+  return (c.severities && c.severities[key]) ?? 0;
 }
 
 // Only dimensions with real variance across this run's cases are worth
@@ -2441,8 +2431,8 @@ function routeOrthogonalPath(p1, p2, obstacles) {
 // Both constants below were retuned after a real 120-case run
 // (run_1783954471) showed the original values (eps x1.8, min size 2)
 // fragmenting one dense region into many spurious 2-3-point "clusters" --
-// most defect combinations (rotation/translation/noise/decimation/scale)
-// land in one tightly-packed blob while duplicates/holes form sparse arms
+// most defect combinations (rotation/translation/noise/decimation)
+// land in one tightly-packed blob while duplicate boundaries/discontinuities form sparse arms
 // well away from it, and a single *global median* nearest-neighbor
 // distance is tuned for the dense blob's tight spacing, not this kind of
 // heterogeneous/bimodal density. Within the dense blob, points just past
@@ -2840,7 +2830,7 @@ async function renderUmapPanel(tab) {
         ? `${fmt(accuracy, 1)}% accurate`
         : classifyStatus(p.case, tab.thresholds, tab.runMeta);
       const severityLine = varyingKeys
-        .map(key => `${SEVERITY_LABELS[key].label} ${fmt(severityValue(p.case, key), key === "scale_factor" ? 2 : 1)}${SEVERITY_LABELS[key].unit}`)
+        .map(key => `${SEVERITY_LABELS[key].label} ${fmt(severityValue(p.case, key), 1)}${SEVERITY_LABELS[key].unit}`)
         .join(", ");
       tooltip.textContent = `${p.case.case_id} — ${scoreLine}${severityLine ? `\n${severityLine}` : ""}`;
     });
@@ -3107,10 +3097,9 @@ function renderGrid(tab) {
           <span>axis error: ${fmt(row.axis_error_degrees)}°</span>
           <span>rotation: ${fmt(row.rotation_degrees)}°</span>
           <span>translation: ${fmt(row.translation_mm_magnitude)}mm</span>
-          ${row.scale_factor !== null ? `<span>scale: ${fmt(row.scale_factor, 3)}x</span>` : ""}
           ${row.decimation_reduction !== null ? `<span>decimation: ${fmt(row.decimation_reduction, 2)}</span>` : ""}
-          ${row.mesh_hole_count !== null ? `<span>holes: ${row.mesh_hole_count}</span>` : ""}
-          ${row.mesh_duplicate_faces_count !== null ? `<span>duplicates: ${row.mesh_duplicate_faces_count}</span>` : ""}
+          ${row.mesh_discontinuity_count !== null ? `<span>discontinuities: ${row.mesh_discontinuity_count}</span>` : ""}
+          ${row.mesh_duplicate_boundary_count !== null ? `<span>duplicate boundaries: ${row.mesh_duplicate_boundary_count}</span>` : ""}
           ${row.noise_sigma_mm !== null ? `<span>noise σ: ${fmt(row.noise_sigma_mm)}mm</span>` : ""}
           ${row.dr_accuracy_pct !== null ? `<span>field accuracy: ${fmt(row.dr_accuracy_pct, 1)}%</span>` : ""}
           ${row.cap_detected === false ? `<span>cap: fallback</span>` : ""}
@@ -3291,14 +3280,14 @@ async function renderDetail(tab) {
         }
       }
       // Not gated behind the GT/recovered overlay toggle -- this is mesh-quality
-      // inspection (does the mesh have holes?), not a pose ground-truth overlay.
-      const meshHole = (detail.case.defect_report || {}).mesh_hole;
-      if (meshHole && meshHole.boundary_edges && meshHole.boundary_edges.length) {
-        addBoundaryEdgeHighlight(detailMarkerGroup, meshHole.boundary_edges);
+      // inspection (does the mesh have discontinuities?), not a pose ground-truth overlay.
+      const meshDiscontinuity = (detail.case.defect_report || {}).mesh_discontinuity;
+      if (meshDiscontinuity && meshDiscontinuity.boundary_edges && meshDiscontinuity.boundary_edges.length) {
+        addBoundaryEdgeHighlight(detailMarkerGroup, meshDiscontinuity.boundary_edges);
       }
-      const meshDuplicateFaces = (detail.case.defect_report || {}).mesh_duplicate_faces;
-      if (meshDuplicateFaces && meshDuplicateFaces.duplicate_boundary_edges && meshDuplicateFaces.duplicate_boundary_edges.length) {
-        addBoundaryEdgeHighlight(detailMarkerGroup, meshDuplicateFaces.duplicate_boundary_edges, 0x00ffff);
+      const meshDuplicateBoundary = (detail.case.defect_report || {}).mesh_duplicate_boundary;
+      if (meshDuplicateBoundary && meshDuplicateBoundary.duplicate_boundary_edges && meshDuplicateBoundary.duplicate_boundary_edges.length) {
+        addBoundaryEdgeHighlight(detailMarkerGroup, meshDuplicateBoundary.duplicate_boundary_edges, 0x00ffff);
       }
       detailScene.add(detailMarkerGroup);
     }
@@ -3355,10 +3344,9 @@ async function renderDetailSections(tab, caseId, expectedToken) {
     </div>`;
 
   const pose = dr.pose || {};
-  const scale = dr.isotropic_scale || {};
   const decimation = dr.mesh_decimation || {};
-  const meshHole = dr.mesh_hole || {};
-  const meshDuplicateFaces = dr.mesh_duplicate_faces || {};
+  const meshDiscontinuity = dr.mesh_discontinuity || {};
+  const meshDuplicateBoundary = dr.mesh_duplicate_boundary || {};
   const noise = dr.gaussian_surface_noise || {};
 
   const defectSection = `
@@ -3368,20 +3356,19 @@ async function renderDetailSections(tab, caseId, expectedToken) {
         ${pose.rotation_degrees !== undefined ? `<dt>rotation</dt><dd>${pose.rotation_degrees.toFixed(2)}°</dd>` : ""}
         ${pose.rotation_axis !== undefined ? `<dt>rotation axis</dt><dd>${vecStr(pose.rotation_axis)}</dd>` : ""}
         ${pose.translation_mm !== undefined ? `<dt>translation</dt><dd>${vecStr(pose.translation_mm)}</dd>` : ""}
-        ${scale.scale_factor !== undefined ? `<dt>scale factor</dt><dd>${scale.scale_factor.toFixed(4)}</dd>` : ""}
         ${decimation.reduction !== undefined ? `<dt>decimation reduction</dt><dd>${decimation.reduction.toFixed(3)}</dd>` : ""}
         ${decimation.faces_before !== undefined ? `<dt>faces before</dt><dd>${decimation.faces_before}</dd>` : ""}
         ${decimation.faces_after !== undefined ? `<dt>faces after</dt><dd>${decimation.faces_after}</dd>` : ""}
-        ${meshHole.num_holes !== undefined ? `<dt>hole count</dt><dd>${meshHole.num_holes}</dd>` : ""}
-        ${meshHole.boundary_edge_count !== undefined ? `<dt>boundary edges</dt><dd>${meshHole.boundary_edge_count}</dd>` : ""}
-        ${meshDuplicateFaces.num_duplicates !== undefined ? `<dt>duplicate count</dt><dd>${meshDuplicateFaces.num_duplicates}</dd>` : ""}
-        ${meshDuplicateFaces.duplicate_boundary_edge_count !== undefined ? `<dt>duplicate boundary edges</dt><dd>${meshDuplicateFaces.duplicate_boundary_edge_count}</dd>` : ""}
+        ${meshDiscontinuity.num_discontinuities !== undefined ? `<dt>discontinuity count</dt><dd>${meshDiscontinuity.num_discontinuities}</dd>` : ""}
+        ${meshDiscontinuity.boundary_edge_count !== undefined ? `<dt>boundary edges</dt><dd>${meshDiscontinuity.boundary_edge_count}</dd>` : ""}
+        ${meshDuplicateBoundary.num_duplicate_boundaries !== undefined ? `<dt>duplicate boundary count</dt><dd>${meshDuplicateBoundary.num_duplicate_boundaries}</dd>` : ""}
+        ${meshDuplicateBoundary.duplicate_boundary_edge_count !== undefined ? `<dt>duplicate boundary edges</dt><dd>${meshDuplicateBoundary.duplicate_boundary_edge_count}</dd>` : ""}
         ${noise.sigma_mm !== undefined ? `<dt>noise sigma</dt><dd>${noise.sigma_mm}mm</dd>` : ""}
         ${noise.clip_mm != null ? `<dt>noise clip</dt><dd>${noise.clip_mm}mm</dd>` : ""}
         ${noise.mean_noise_magnitude_mm !== undefined ? `<dt>mean noise magnitude</dt><dd>${noise.mean_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
         ${noise.max_noise_magnitude_mm !== undefined ? `<dt>max noise magnitude</dt><dd>${noise.max_noise_magnitude_mm.toFixed(3)}mm</dd>` : ""}
       </dl>
-      ${!Object.keys(pose).length && !Object.keys(scale).length && !Object.keys(decimation).length && !Object.keys(meshHole).length && !Object.keys(meshDuplicateFaces).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
+      ${!Object.keys(pose).length && !Object.keys(decimation).length && !Object.keys(meshDiscontinuity).length && !Object.keys(meshDuplicateBoundary).length && !Object.keys(noise).length ? `<span class="empty-note">No perturbations recorded.</span>` : ""}
     </div>`;
 
   const artifactsList = paradigmResult.artifacts && Object.keys(paradigmResult.artifacts).length
@@ -3476,7 +3463,7 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
       <h3>Field comparison</h3>
       <div class="heatmap-panels">
         <div class="heatmap-panel"><img src="${recoveredUrl}" alt="recovered field"><div class="heatmap-panel-label">recovered (perturbed input)</div></div>
-        <div class="heatmap-panel"><img src="${baselineUrl}" alt="clean-baseline field"><div class="heatmap-panel-label">clean baseline (post pose+scale)</div></div>
+        <div class="heatmap-panel"><img src="${baselineUrl}" alt="clean-baseline field"><div class="heatmap-panel-label">clean baseline (post pose)</div></div>
       </div>
       <div class="heatmap-colorbar" style="background:linear-gradient(90deg, ${gradientStops});"></div>
       <div class="heatmap-colorbar-labels"><span>${fmt(-absMax, 2)}mm</span><span>0</span><span>+${fmt(absMax, 2)}mm</span></div>
@@ -3492,9 +3479,7 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
    ========================================================================== */
 
 // Single source of truth for the 8 sweepable perturbations (sweep_config.py's
-// PERTURBATION_FIELD_MAP). isotropic_scale is deliberately absent (paradigm
-// has no scale-recovery mechanism to score against -- see sweep_config.py's
-// own comment).
+// PERTURBATION_FIELD_MAP).
 //
 // defaultMin/defaultMax are engineering-judgment starting points, NOT
 // measured breaking points -- picked to plausibly span from "should clearly
@@ -3506,9 +3491,10 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
 // threshold_crossing data shows where the real falloff is.
 //
 // fixedDefault holds the non-swept side of a two-axis perturbation (e.g.
-// sweeping mesh_hole_count still needs *some* hole length to produce a
-// visible hole) -- a constant, not a user-facing field, per the "too much
-// control exposed" simplification. gaussian_surface_noise's clip_mm=15 is a
+// sweeping mesh_discontinuity_count still needs *some* discontinuity size to
+// produce a visible discontinuity) -- a constant, not a user-facing field,
+// per the "too much control exposed" simplification. gaussian_surface_noise's
+// clip_mm=15 is a
 // correctness fix, not just a default: the perturbation's own built-in clip
 // is 2.0mm (config.py's GaussianSurfaceNoiseConfig) -- left at that while
 // sweeping sigma up to 10mm, every severity above ~2mm would get clipped
@@ -3518,16 +3504,16 @@ const SWEEP_PERTURBATIONS = [
   { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 360, fixedDefault: {} },
   { key: "translation", label: "Translation", unit: "mm", defaultMin: 0, defaultMax: 150, fixedDefault: {} },
   { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultMin: 0, defaultMax: 0.8, fixedDefault: {} },
-  { key: "mesh_hole_count", label: "Mesh hole count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
+  { key: "mesh_discontinuity_count", label: "Mesh discontinuity count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
   // Min can't be 0 for the two "length" perturbations: max_length_mm feeds
-  // MeshHoleConfig/MeshDuplicateFacesConfig, both of which reject
-  // max_length_mm<=0 ("must be positive", config.py) -- a zero-length hole
+  // MeshDiscontinuityConfig/MeshDuplicateBoundaryConfig, both of which reject
+  // max_length_mm<=0 ("must be positive", config.py) -- a zero-size discontinuity
   // isn't a valid concept the way zero *count* is. minExclusiveZero flags
   // this so validateSweepPerturbations catches a user-set Min of 0 with a
   // clear message instead of a raw pydantic error from the server.
-  { key: "mesh_hole_length", label: "Mesh hole length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
-  { key: "mesh_duplicate_faces_count", label: "Mesh duplicate faces count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
-  { key: "mesh_duplicate_faces_length", label: "Mesh duplicate faces length", unit: "max length (mm)", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
+  { key: "mesh_discontinuity_length", label: "Max discontinuity size", unit: "mm", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
+  { key: "mesh_duplicate_boundary_count", label: "Mesh duplicate boundary count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
+  { key: "mesh_duplicate_boundary_length", label: "Max duplicate boundary size", unit: "mm", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
   { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", defaultMin: 0, defaultMax: 10, fixedDefault: { clip_mm: 15 } },
 ];
 
@@ -3577,7 +3563,7 @@ function readPerturbationSweep(form, perturbation, resolution, replicates) {
   const min = parseFloat(data.get(`sweep_${perturbation.key}_min`));
   const max = parseFloat(data.get(`sweep_${perturbation.key}_max`));
   let levels = (Number.isNaN(min) || Number.isNaN(max)) ? [] : linspace(min, max, resolution);
-  // mesh_hole_count/mesh_duplicate_faces_count sweep an int field
+  // mesh_discontinuity_count/mesh_duplicate_boundary_count sweep an int field
   // (min_count/max_count, config.py) via a model_copy(update=...) that
   // skips validation -- a fractional linspace point would silently write a
   // float into an int field, so these two perturbations must round.
@@ -3629,7 +3615,7 @@ function validateSweepPerturbations(form) {
     const sweep = readPerturbationSweep(form, perturbation, resolution, replicates);
     if (Number.isNaN(sweep.min) || Number.isNaN(sweep.max)) return `"${perturbation.label}" needs both a Min and a Max.`;
     if (sweep.min > sweep.max) return `"${perturbation.label}"'s Min must be ≤ its Max.`;
-    if (perturbation.minExclusiveZero && sweep.min <= 0) return `"${perturbation.label}"'s Min must be greater than 0 (a zero-length hole isn't a valid defect).`;
+    if (perturbation.minExclusiveZero && sweep.min <= 0) return `"${perturbation.label}"'s Min must be greater than 0 (a zero-size discontinuity isn't a valid defect).`;
   }
   return null;
 }
@@ -3688,27 +3674,22 @@ function buildRunConfigFromForm(form) {
         min_abs_mm: parseFloat(data.get("translation_min_abs_mm")) || 0,
         max_abs_mm: parseFloat(data.get("translation_max_abs_mm")) || 0,
       },
-      isotropic_scale: {
-        enabled: !!document.querySelector('chip-toggle[data-key="isotropic_scale_enabled"]').on,
-        min_factor: parseFloat(data.get("isotropic_scale_min_factor")) || 0,
-        max_factor: parseFloat(data.get("isotropic_scale_max_factor")) || 0,
-      },
       mesh_decimation: {
         enabled: !!document.querySelector('chip-toggle[data-key="mesh_decimation_enabled"]').on,
         min_reduction: parseFloat(data.get("mesh_decimation_min_reduction")) || 0,
         max_reduction: parseFloat(data.get("mesh_decimation_max_reduction")) || 0,
       },
-      mesh_hole: {
-        enabled: !!document.querySelector('chip-toggle[data-key="mesh_hole_enabled"]').on,
-        min_count: parseInt(data.get("mesh_hole_min_count"), 10) || 0,
-        max_count: parseInt(data.get("mesh_hole_max_count"), 10) || 0,
-        max_length_mm: parseFloat(data.get("mesh_hole_max_length_mm")) || 0,
+      mesh_discontinuity: {
+        enabled: !!document.querySelector('chip-toggle[data-key="mesh_discontinuity_enabled"]').on,
+        min_count: parseInt(data.get("mesh_discontinuity_min_count"), 10) || 0,
+        max_count: parseInt(data.get("mesh_discontinuity_max_count"), 10) || 0,
+        max_length_mm: parseFloat(data.get("mesh_discontinuity_max_length_mm")) || 0,
       },
-      mesh_duplicate_faces: {
-        enabled: !!document.querySelector('chip-toggle[data-key="mesh_duplicate_faces_enabled"]').on,
-        min_count: parseInt(data.get("mesh_duplicate_faces_min_count"), 10) || 0,
-        max_count: parseInt(data.get("mesh_duplicate_faces_max_count"), 10) || 0,
-        max_length_mm: parseFloat(data.get("mesh_duplicate_faces_max_length_mm")) || 0,
+      mesh_duplicate_boundary: {
+        enabled: !!document.querySelector('chip-toggle[data-key="mesh_duplicate_boundary_enabled"]').on,
+        min_count: parseInt(data.get("mesh_duplicate_boundary_min_count"), 10) || 0,
+        max_count: parseInt(data.get("mesh_duplicate_boundary_max_count"), 10) || 0,
+        max_length_mm: parseFloat(data.get("mesh_duplicate_boundary_max_length_mm")) || 0,
       },
       gaussian_surface_noise: {
         enabled: !!document.querySelector('chip-toggle[data-key="gaussian_noise_enabled"]').on,
@@ -3884,12 +3865,11 @@ for (const [name, prop] of [
 for (const [name, prop] of [
   ["rotation-min", "rotationMin"], ["rotation-max", "rotationMax"],
   ["translation-min", "translationMin"], ["translation-max", "translationMax"],
-  ["scale-min", "scaleFactorMin"], ["scale-max", "scaleFactorMax"],
   ["reduction-min", "decimationMin"], ["reduction-max", "decimationMax"],
-  ["hole-count-min", "holeCountMin"], ["hole-count-max", "holeCountMax"],
-  ["hole-length-min", "holeLengthMin"], ["hole-length-max", "holeLengthMax"],
-  ["duplicate-count-min", "duplicateCountMin"], ["duplicate-count-max", "duplicateCountMax"],
-  ["duplicate-length-min", "duplicateLengthMin"], ["duplicate-length-max", "duplicateLengthMax"],
+  ["discontinuity-count-min", "discontinuityCountMin"], ["discontinuity-count-max", "discontinuityCountMax"],
+  ["discontinuity-length-min", "discontinuityLengthMin"], ["discontinuity-length-max", "discontinuityLengthMax"],
+  ["duplicate-boundary-count-min", "duplicateBoundaryCountMin"], ["duplicate-boundary-count-max", "duplicateBoundaryCountMax"],
+  ["duplicate-boundary-length-min", "duplicateBoundaryLengthMin"], ["duplicate-boundary-length-max", "duplicateBoundaryLengthMax"],
   ["noise-min", "noiseSigmaMin"], ["noise-max", "noiseSigmaMax"],
 ]) {
   document.querySelector(`labeled-slider[name="${name}"]`).addEventListener("labeled-slider-input", e => {

@@ -20,10 +20,10 @@ PERTURBATION_METRIC: dict[str, str] = {
     "rotation": "axis_error_degrees",
     "translation": "origin_error_mm",
     "mesh_decimation": "dr_accuracy_pct",
-    "mesh_hole_count": "dr_accuracy_pct",
-    "mesh_hole_length": "dr_accuracy_pct",
-    "mesh_duplicate_faces_count": "dr_accuracy_pct",
-    "mesh_duplicate_faces_length": "dr_accuracy_pct",
+    "mesh_discontinuity_count": "dr_accuracy_pct",
+    "mesh_discontinuity_length": "dr_accuracy_pct",
+    "mesh_duplicate_boundary_count": "dr_accuracy_pct",
+    "mesh_duplicate_boundary_length": "dr_accuracy_pct",
     "gaussian_surface_noise": "dr_accuracy_pct",
 }
 
@@ -52,10 +52,10 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
 _SCALAR_SEVERITY_COLUMNS: dict[str, str] = {
     "rotation_degrees": "rotation",
     "decimation_reduction": "mesh_decimation",
-    "mesh_hole_count": "mesh_hole_count",
-    "mesh_hole_max_length_mm": "mesh_hole_length",
-    "mesh_duplicate_faces_count": "mesh_duplicate_faces_count",
-    "mesh_duplicate_faces_max_length_mm": "mesh_duplicate_faces_length",
+    "mesh_discontinuity_count": "mesh_discontinuity_count",
+    "mesh_discontinuity_avg_length_mm": "mesh_discontinuity_length",
+    "mesh_duplicate_boundary_count": "mesh_duplicate_boundary_count",
+    "mesh_duplicate_boundary_avg_length_mm": "mesh_duplicate_boundary_length",
     "noise_sigma_mm": "gaussian_surface_noise",
 }
 
@@ -237,11 +237,9 @@ def build_cases(rows: list[dict], run_dir: Path) -> list[dict]:
     cases = []
     for row in rows:
         ground_truth = load_case_ground_truth(run_dir, row["case_id"]) or {}
-        scale_factor = row.get("scale_factor")
         cases.append({
             "case_id": row["case_id"],
             "severities": row["severities"],
-            "scale_factor": float(scale_factor) if scale_factor not in (None, "") else None,
             "shape_pca_coefficients": ground_truth.get("shape_pca_coefficients"),
             "dr_accuracy_pct": row.get("dr_accuracy_pct"),
             "dr_rms_mm": row.get("dr_rms_mm"),

@@ -34,20 +34,6 @@ class RotationConfig(BaseModel):
         return self
 
 
-class IsotropicScaleConfig(BaseModel):
-    enabled: bool = False
-    min_factor: float = 0.95
-    max_factor: float = 1.05
-
-    @model_validator(mode="after")
-    def _check_range(self):
-        if self.min_factor <= 0:
-            raise ValueError("min_factor must be positive")
-        if self.min_factor > self.max_factor:
-            raise ValueError("min_factor must be <= max_factor")
-        return self
-
-
 class GaussianSurfaceNoiseConfig(BaseModel):
     enabled: bool = False
     min_sigma_mm: float = 0.0
@@ -81,7 +67,7 @@ class MeshDecimationConfig(BaseModel):
         return self
 
 
-class MeshHoleConfig(BaseModel):
+class MeshDiscontinuityConfig(BaseModel):
     enabled: bool = False
     min_count: int = 0
     max_count: int = 3
@@ -98,7 +84,7 @@ class MeshHoleConfig(BaseModel):
         return self
 
 
-class MeshDuplicateFacesConfig(BaseModel):
+class MeshDuplicateBoundaryConfig(BaseModel):
     enabled: bool = False
     min_count: int = 0
     max_count: int = 3
@@ -118,10 +104,9 @@ class MeshDuplicateFacesConfig(BaseModel):
 class PerturbationConfig(BaseModel):
     translation: TranslationConfig = Field(default_factory=TranslationConfig)
     rotation: RotationConfig = Field(default_factory=RotationConfig)
-    isotropic_scale: IsotropicScaleConfig = Field(default_factory=IsotropicScaleConfig)
     mesh_decimation: MeshDecimationConfig = Field(default_factory=MeshDecimationConfig)
-    mesh_hole: MeshHoleConfig = Field(default_factory=MeshHoleConfig)
-    mesh_duplicate_faces: MeshDuplicateFacesConfig = Field(default_factory=MeshDuplicateFacesConfig)
+    mesh_discontinuity: MeshDiscontinuityConfig = Field(default_factory=MeshDiscontinuityConfig)
+    mesh_duplicate_boundary: MeshDuplicateBoundaryConfig = Field(default_factory=MeshDuplicateBoundaryConfig)
     gaussian_surface_noise: GaussianSurfaceNoiseConfig = Field(default_factory=GaussianSurfaceNoiseConfig)
 
 
@@ -130,7 +115,7 @@ class ShapeConfig(BaseModel):
     save_bone_mesh: bool = False
     # The perturbation chain runs entirely in memory by default (fast path) --
     # set this to also write each stage's mesh to disk (perturbed_pose.stl,
-    # perturbed_scale.stl, etc.) for debugging a specific perturbation.
+    # perturbed_decimation.stl, etc.) for debugging a specific perturbation.
     save_perturbation_intermediates: bool = False
 
 

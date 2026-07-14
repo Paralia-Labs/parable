@@ -22,10 +22,9 @@ class CasePaths:
     case_dir: Path
     clean_mesh: Path
     pose_mesh: Path
-    scale_mesh: Path
     decimation_mesh: Path
-    mesh_hole_mesh: Path
-    mesh_duplicate_faces_mesh: Path
+    mesh_discontinuity_mesh: Path
+    mesh_duplicate_boundary_mesh: Path
     perturbed_mesh: Path
     paradigm_result: Path
     metrics: Path
@@ -39,11 +38,10 @@ class SyntheticCase:
     case_id: str
     shape_seed: int
     pose_seed: int
-    scale_seed: int
     noise_seed: int
     decimation_seed: int
-    mesh_hole_seed: int
-    mesh_duplicate_faces_seed: int
+    mesh_discontinuity_seed: int
+    mesh_duplicate_boundary_seed: int
     paths: CasePaths
     ground_truth: GroundTruth
     defect_report: dict[str, Any] = field(default_factory=dict)
@@ -83,9 +81,6 @@ class EvaluationResult:
     runtime_seconds: float | None
     cap_detected: bool | None
     # pose family -- always computed when recovered_origin/axis are present.
-    # Deliberately NOT populated for isotropic_scale -- paradigm has no
-    # scale-recovery mechanism to score against; see the config.py/CLAUDE.md
-    # callout before wiring a scale metric in here.
     origin_error_mm: float | None
     axis_error_degrees: float | None
     # field self-consistency family -- present only when a clean-baseline

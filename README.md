@@ -5,7 +5,7 @@ Synthetic dataset generation and evaluation harness for the `paradigm` scan-proc
 Current scope:
 
 - Generate anatomically plausible synthetic limb cases via a real port of [OpenLimbTT](https://github.com/abel-research/OpenLimbTT)'s PCA statistical shape model.
-- Apply controlled, cumulative perturbations — pose (random rotation + translation), isotropic scale, mesh decimation, mesh holes (topology defects), and gaussian surface noise — each independently enabled and each sampling its own severity per case from a `min`/`max` range.
+- Apply controlled, cumulative perturbations — pose (random rotation + translation), mesh decimation, mesh discontinuities and duplicate boundaries (topology defects), and gaussian surface noise — each independently enabled and each sampling its own severity per case from a `min`/`max` range.
 - Store ground truth for every case (true origin/axis, the transform applied, the PCA coefficients used to generate the shape).
 - Run `paradigm` through its stable in-process API boundary (`paradigm.api`).
 - Compute origin/axis recovery metrics.
@@ -20,14 +20,13 @@ flowchart TD
         B --> C["clean_mesh.stl (+ bone_mesh.stl if save_bone_mesh)\nground truth: origin=(0,0,0), axis=(0,0,1),\nPCA coefficients"]
     end
 
-    subgraph Perturb["2 . Perturb (cumulative, in-memory: pose -> scale -> decimation -> hole -> noise)"]
+    subgraph Perturb["2 . Perturb (cumulative, in-memory: pose -> decimation -> discontinuity -> duplicate boundary -> noise)"]
         C --> D1["apply_pose_perturbation:\nrandom rotation + translation\n(rigid transform)"]
-        D1 --> D2["apply_isotropic_scale_perturbation:\nrandom uniform scale\n(rigid transform, composes onto\nprevious transform_matrix_4x4)"]
-        D2 --> D3["apply_mesh_decimation_perturbation:\nrandom face-count reduction\n(fast_simplification; non-rigid)"]
-        D3 --> D4["apply_mesh_hole_perturbation:\nrandomized flood-fill hole growth\n(non-rigid; boundary_edges reported\nfor 3D-viewer highlighting)"]
+        D1 --> D3["apply_mesh_decimation_perturbation:\nrandom face-count reduction\n(fast_simplification; non-rigid)"]
+        D3 --> D4["apply_mesh_discontinuity_perturbation:\nrandomized flood-fill discontinuity growth\n(non-rigid; boundary_edges reported\nfor 3D-viewer highlighting)"]
         D4 --> D5["apply_gaussian_surface_noise_perturbation:\nrandom per-vertex noise\n(non-rigid — ground truth unchanged)"]
-        D5 --> E["perturbed_mesh.stl (only mesh written\nby default — see Performance below)\nupdated ground truth: origin_after, axis_after\ndefect_report: {pose, isotropic_scale,\nmesh_decimation, mesh_hole, gaussian_surface_noise}"]
-        Fx["future: topology defects beyond holes\n(self-intersections, orphan fragments,\nboundary rim tilt, ...)\n— not implemented yet"] -.-> D4
+        D5 --> E["perturbed_mesh.stl (only mesh written\nby default — see Performance below)\nupdated ground truth: origin_after, axis_after\ndefect_report: {pose,\nmesh_decimation, mesh_discontinuity, mesh_duplicate_boundary, gaussian_surface_noise}"]
+        Fx["future: topology defects beyond discontinuities/duplicate boundaries\n(self-intersections, orphan fragments,\nboundary rim tilt, ...)\n— not implemented yet"] -.-> D4
     end
 
     subgraph Run["3 . Run paradigm"]
@@ -48,12 +47,12 @@ flowchart TD
 
     subgraph Review["6 . Review & generate"]
         L --> M["parable viewer:\nRun overview -> Case grid -> Case detail,\nvariant-card gallery, filter/sort,\ntabs per open run"]
-        M --> N["spot failure clusters —\ntoday's five perturbation stages (pose,\nscale, decimation, holes, noise)\nplus a magenta boundary-edge highlight\nfor mesh_hole cases in the 3D viewer"]
+        M --> N["spot failure clusters —\ntoday's perturbation stages (pose,\ndecimation, discontinuities, duplicate boundaries, noise)\nplus a magenta boundary-edge highlight\nfor mesh_discontinuity cases in the 3D viewer"]
         O["+ Generate a run\n(configure num_cases/seed/perturbations\nin the browser, jobs.py::RunRegistry\nruns it, one at a time)"] -.-> A
     end
 ```
 
-Boxes 1–6 are implemented and working today (shape generation, all five perturbation stages — pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise — the full validation metrics layer, severity sweeps + aggregation, and the review viewer including the severity-curve/defect-similarity/field-comparison additions). Box `Fx` (topology defects beyond holes — self-intersections, orphan fragments, boundary rim tilt) is the remaining future work — see "Where this is headed" below.
+Boxes 1–6 are implemented and working today (shape generation, all perturbation stages — pose, mesh decimation, mesh discontinuities, duplicate boundaries, gaussian surface noise — the full validation metrics layer, severity sweeps + aggregation, and the review viewer including the severity-curve/defect-similarity/field-comparison additions). Box `Fx` (topology defects beyond discontinuities/duplicate boundaries — self-intersections, orphan fragments, boundary rim tilt) is the remaining future work — see "Where this is headed" below.
 
 ## Layout
 
@@ -86,12 +85,12 @@ parable/
     perturbations/           # every apply_x_perturbation(mesh, ground_truth, rng, config) is a pure
                               #   in-memory Mesh -> Mesh transform — cli.py owns all disk I/O (see Performance)
       pose.py                # apply_pose_perturbation: random rotation + translation (rigid transform)
-      isotropic_scale.py     # apply_isotropic_scale_perturbation: random uniform scale (rigid transform,
-                              #   composes onto the previous transform_matrix_4x4)
       mesh_decimation.py     # apply_mesh_decimation_perturbation: random face-count reduction via the
                               #   fast_simplification library (non-rigid — ground truth left unchanged)
-      mesh_hole.py            # apply_mesh_hole_perturbation: randomized flood-fill hole growth, boundary
-                              #   edges reported for 3D-viewer highlighting (non-rigid)
+      mesh_discontinuity.py   # apply_mesh_discontinuity_perturbation: randomized flood-fill discontinuity
+                              #   growth, boundary edges reported for 3D-viewer highlighting (non-rigid)
+      mesh_duplicate_boundary.py # apply_mesh_duplicate_boundary_perturbation: randomized flood-fill patch
+                              #   duplication, boundary edges reported for 3D-viewer highlighting (non-rigid)
       gaussian_surface_noise.py # apply_gaussian_surface_noise_perturbation: random per-vertex noise
                               #   (non-rigid — ground truth left unchanged)
     runners/
@@ -123,7 +122,7 @@ shape:
                               #  saved as a forward-looking artifact, not used by anything yet)
   save_perturbation_intermediates: false  # the perturbation chain runs entirely in memory by default
                               #  (see Performance below) — set true to also write each stage's own mesh
-                              #  (perturbed_pose.stl, perturbed_scale.stl, ...) for debugging one stage
+                              #  (perturbed_pose.stl, perturbed_decimation.stl, ...) for debugging one stage
 
 perturbations:
   # Every perturbation follows enabled + min_* + max_* — magnitude is sampled
@@ -131,22 +130,17 @@ perturbations:
   # run spans a real severity spectrum with a configurable floor.
   translation:            { enabled: true,  min_abs_mm: 0.0,   max_abs_mm: 100.0 }
   rotation:               { enabled: true,  min_degrees: 0.0,  max_degrees: 30.0 }
-  isotropic_scale:        { enabled: false, min_factor: 0.95,  max_factor: 1.05 }
-  mesh_decimation:        { enabled: false, min_reduction: 0.1, max_reduction: 0.5 }
-  mesh_hole:              { enabled: false, min_count: 0, max_count: 3, max_length_mm: 10.0 }
-  gaussian_surface_noise: { enabled: false, min_sigma_mm: 0.0, max_sigma_mm: 2.0, clip_mm: 2.0 }
+  mesh_decimation:         { enabled: false, min_reduction: 0.1, max_reduction: 0.5 }
+  mesh_discontinuity:      { enabled: false, min_count: 0, max_count: 3, max_length_mm: 10.0 }
+  mesh_duplicate_boundary: { enabled: false, min_count: 0, max_count: 3, max_length_mm: 10.0 }
+  gaussian_surface_noise:  { enabled: false, min_sigma_mm: 0.0, max_sigma_mm: 2.0, clip_mm: 2.0 }
 
 paradigm:
   mode: stub                 # "stub" (fake result, no paradigm dependency) or "api" (the real thing)
   save_intermediates: true   # ask paradigm.api to write per-case intermediate artifacts (heatmap.json etc.)
 ```
 
-`isotropic_scale` defaults to `enabled: false` for a reason beyond convenience: even when enabled,
-its results aren't scored by any metric today, and won't be without first revisiting the design
-decision in `CLAUDE.md`'s "Validation metrics — implemented" section — `paradigm` has no scale-recovery
-mechanism to validate against.
-
-Each case gets its own `shape_seed`/`pose_seed`/`scale_seed`/`decimation_seed`/`mesh_hole_seed`/`noise_seed` — one per generation/perturbation stage — all derived from `base_seed` via one `master_rng` in `cli.py::run_config`, drawn in the same fixed order every case, so a full run is reproducible end to end.
+Each case gets its own `shape_seed`/`pose_seed`/`decimation_seed`/`mesh_discontinuity_seed`/`mesh_duplicate_boundary_seed`/`noise_seed` — one per generation/perturbation stage — all derived from `base_seed` via one `master_rng` in `cli.py::run_config`, drawn in the same fixed order every case, so a full run is reproducible end to end.
 
 ## OpenLimbTT integration
 
@@ -193,7 +187,7 @@ runs/dev_run/
     case.json
     clean_mesh.stl
     perturbed_mesh.stl   (the only mesh written by default — see Performance below)
-    perturbed_pose.stl, perturbed_scale.stl, perturbed_decimation.stl, perturbed_mesh_hole.stl
+    perturbed_pose.stl, perturbed_decimation.stl, perturbed_mesh_discontinuity.stl, perturbed_mesh_duplicate_boundary.stl
                          (if shape.save_perturbation_intermediates is enabled)
     bone_mesh.stl        (if save_bone_mesh is enabled)
     paradigm_result.json
@@ -225,12 +219,11 @@ the output grid that must be within tolerance of ground truth for a case to coun
 drives the severity curves' dashed acceptance line and where they mark the algorithm as having crossed
 it. Below that, each of the 8 sweepable perturbations gets one row: toggle it on, set **Min** and
 **Max** for its range — that's the whole surface per perturbation, no per-perturbation replicate count,
-no discrete list of values to type, no fixed-companion fields (the mesh-hole/mesh-duplicate-faces
+no discrete list of values to type, no fixed-companion fields (the mesh-discontinuity/mesh-duplicate-boundary
 perturbations each have two sweepable axes — count and length — sharing one perturbation; whichever one
 you're not sweeping is held at a sane built-in constant automatically). A live estimate under the rows
 shows roughly how many cases your current settings will run, so a too-wide range or too-high
-Resolution/Replicates is visible before you submit, not discovered by waiting. `isotropic_scale` isn't
-sweepable — `paradigm` has no scale-recovery mechanism, so there's no ground truth to score it against.
+Resolution/Replicates is visible before you submit, not discovered by waiting.
 
 **From the CLI**: `parable sweep --config <path/to/sweep.yaml>`, reading a `SweepConfig` YAML file
 directly (see `sweep_config.py` for the full schema — its own field is named `perturbations`, matching
@@ -264,7 +257,7 @@ the severity-curve panel (dose-response curves) only renders for sweep runs, so 
 arguably the more realistic case — previously had no chart-level answer to "which perturbation matters
 most" at all, only an indirect inference from the UMAP scatter below. **Defect similarity (UMAP)**
 answers a different question. Each case is one point, positioned by UMAP dimensionality reduction over
-its own defect severities (rotation, translation, scale, decimation, holes, duplicates, noise) so
+its own defect severities (rotation, translation, decimation, discontinuities, duplicate boundaries, noise) so
 similar-defect cases sit near each other, colored on a continuous gradient centered on the accuracy
 threshold (red = well below it, yellow = right at it, green = comfortably above) — do certain
 *combinations* of defects tend to co-occur and cluster into recognizable failure modes, structure a
@@ -317,15 +310,14 @@ Runs on the hosted service are ephemeral (lost on restart/redeploy, same as para
 
 ## Where this is headed (confirmed next direction)
 
-Generation (both local and hosted), five perturbation stages (pose, isotropic scale, mesh decimation, mesh holes, gaussian surface noise), the full validation metrics layer, severity sweeps, aggregation, and the multi-tab review viewer (including the severity-curve, defect-similarity, and field-comparison additions) are all built. What was designed and is now implemented, derived from first principles about what `paradigm` can actually be validated against rather than "more metrics of the same shape":
+Generation (both local and hosted), perturbation stages (pose, mesh decimation, mesh discontinuities, duplicate boundaries, gaussian surface noise), the full validation metrics layer, severity sweeps, aggregation, and the multi-tab review viewer (including the severity-curve, defect-similarity, and field-comparison additions) are all built. What was designed and is now implemented, derived from first principles about what `paradigm` can actually be validated against rather than "more metrics of the same shape":
 
-- **Field self-consistency scoring**: `paradigm`'s deviation field (`dR`) has no independently-known correct value for any specimen, real or synthetic — the only ground truth available is comparing the field recovered from a *damaged* scan against the field recovered from the same specimen's own baseline. `cli.py::_run_one_case` does a dual invocation (perturbed mesh, then the post-pose-scale `scaled` mesh in-memory) whenever `mode="api"`, and `evaluation/field_metrics.py` computes `dr_accuracy_pct` (percentage of the output grid within tolerance), RMS/max/p95 magnitude, and a spatial breakdown by anatomical position (distal/shaft/proximal).
+- **Field self-consistency scoring**: `paradigm`'s deviation field (`dR`) has no independently-known correct value for any specimen, real or synthetic — the only ground truth available is comparing the field recovered from a *damaged* scan against the field recovered from the same specimen's own baseline. `cli.py::_run_one_case` does a dual invocation (perturbed mesh, then the post-pose `posed` mesh in-memory) whenever `mode="api"`, and `evaluation/field_metrics.py` computes `dr_accuracy_pct` (percentage of the output grid within tolerance), RMS/max/p95 magnitude, and a spatial breakdown by anatomical position (distal/shaft/proximal).
 - **Three-tier structural outcome, not two**: crash (`success=False`), degraded fallback (`cap_detected=False`, now read from `paradigm.api`'s `ParadigmOutput.metrics` by `runners/paradigm_adapter.py`), and accuracy-scored success. In a well-designed algorithm crashes should be rare; the interesting signal is the accuracy distribution among the cases that *do* return a result, which is what `dr_accuracy_pct` is for.
-- **`isotropic_scale` is implemented but deliberately unscored** (and defaults `enabled: false` above for exactly this reason) — `paradigm` has no scale-recovery mechanism, and there's no real-world scenario where a realistically leg-sized scan's absolute scale is even knowable to be "wrong." The perturbation stays as a real capability — it just doesn't feed any metric, and `sweep_config.py::PERTURBATION_FIELD_MAP` has no entry for it either.
 - **Determinism & backend comparison as a reusable capability**: `sdf_backend` (`config.py::ParadigmConfig.sdf_backend`) is a first-class config field threaded through `run_paradigm`, given the confirmed `pysdf` non-determinism finding. It defaults to `"pysdf"` for a plain `RunConfig` run (matching `paradigm`'s own default and keeping ordinary runs fast — the pure-numpy `handrolled` path is ~8 min/invocation without the `numba` extra, a real perf regression when this was briefly the global default); `sweep_config.py::SweepConfig.paradigm` defaults to `"handrolled"` instead, since sweeps are where trustworthy per-severity numbers matter most and the extra cost is worth it there specifically. `evaluation/determinism.py::check_repeat_determinism` runs a sampled repeat invocation (`EvaluationConfig.determinism_check_every_n_cases`) and diffs `dr` grids — confirmed empirically that two `handrolled` runs on identical input are bit-identical. The full `pysdf`-vs-`handrolled` trade study itself is a separate future write-up, not built here.
 - **Defect similarity**: the viewer's headline addition — a UMAP scatter of every case in a run (plain or sweep), positioned by defect-severity similarity, colored on a continuous gradient centered on the accuracy threshold, with a live threshold slider, loading-vector arrows, and descriptive cluster labels. Populated from any run's own recorded cases, not a separately-curated list — see "Defect similarity — the birds-eye view, for any run" above. Shows *where* the algorithm stays valid, not just a mean-error-vs-severity number.
 - **A structured severity-sweep mode and aggregation layer**: `sweep_config.py::SweepConfig`/`expand_sweep` produce a severity-level × seed-count case grid with blocked/paired seeding (same synthetic specimen and perturbation-direction draw reused across severity levels, sharpening the dose-response curve); `evaluation/aggregate.py::write_aggregate` computes per-perturbation mean/SE/pass-rate/threshold-crossing into `runs/<run_id>/aggregate.json`. `RunConfig`'s original random-in-range mode is untouched, still the right tool for exploratory/stress-test runs.
-- **Topology defects beyond holes**: named, parameterized perturbations beyond today's geometric ones — `mesh_hole.py` already covers open-boundary holes; still missing are self-intersections, orphan fragments, and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py`/`mesh_decimation.py`/`mesh_hole.py` are the existing precedents for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable. **This is the one remaining item not yet built.**
+- **Topology defects beyond discontinuities/duplicate boundaries**: named, parameterized perturbations beyond today's geometric ones — `mesh_discontinuity.py`/`mesh_duplicate_boundary.py` already cover open-boundary discontinuities and duplicated patches; still missing are self-intersections, orphan fragments, and scan-boundary defects (jagged/tilted proximal rim, missing bands). These don't compose into `GroundTruth`'s rigid-transform shape — `gaussian_surface_noise.py`/`mesh_decimation.py`/`mesh_discontinuity.py` are the existing precedents for a perturbation with its own non-rigid report shape. Each case would carry an explicit recipe (e.g. "clean_model_041 + 17° rotation + 8° rim tilt + 3 orphan artifacts") so failure conditions become describable, not just observable. **This is the one remaining item not yet built.**
 - **Review UI**: the severity-curve panel, UMAP defect-similarity chart, field-comparison heatmap card, determinism card, and cap-detection indicator all slotted into the existing card/filter/sort machinery without a rework, as anticipated.
 
-See `CLAUDE.md`'s **"Validation metrics — implemented"** section for the concrete schema (`EvaluationResult`), the dual-invocation architecture (including a baseline-mesh correction made during implementation — the comparison baseline is the post-pose-scale mesh, not the original pre-perturbation one), and the full rationale behind each item above, and its **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, the established `enabled`/`min_*`/`max_*` config convention, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose and isotropic scale do, versus ones that don't, like gaussian surface noise) before starting on the topology-defects item above.
+See `CLAUDE.md`'s **"Validation metrics — implemented"** section for the concrete schema (`EvaluationResult`), the dual-invocation architecture (including a baseline-mesh correction made during implementation — the comparison baseline is the post-pose mesh, not the original pre-perturbation one), and the full rationale behind each item above, and its **"Adding a new perturbation type"** section for the concrete checklist (which files a new perturbation touches, the established `enabled`/`min_*`/`max_*` config convention, and — importantly — the fork between perturbations that compose into `GroundTruth`'s rigid-transform shape like pose does, versus ones that don't, like gaussian surface noise) before starting on the topology-defects item above.

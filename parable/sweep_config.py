@@ -10,21 +10,17 @@ from parable.config import EvaluationConfig, ParadigmConfig, PerturbationConfig,
 
 # Sweepable perturbation name -> (PerturbationConfig leaf attr, min field or
 # None, max/single field). `min field = None` means the perturbation's
-# severity drives a single scalar config field (mesh_hole/
-# mesh_duplicate_faces's max_length_mm) rather than a min==max pair.
-# isotropic_scale is deliberately absent -- paradigm has no scale-recovery
-# mechanism to score against, so nothing would ever read its severity curve.
-# See parable/CLAUDE.md's "Validation metrics -- design" for the full
-# rationale.
+# severity drives a single scalar config field (mesh_discontinuity/
+# mesh_duplicate_boundary's max_length_mm) rather than a min==max pair.
 PERTURBATION_FIELD_MAP: dict[str, tuple[str, str | None, str]] = {
-    "rotation":                    ("rotation", "min_degrees", "max_degrees"),
-    "translation":                 ("translation", "min_abs_mm", "max_abs_mm"),
-    "mesh_decimation":             ("mesh_decimation", "min_reduction", "max_reduction"),
-    "mesh_hole_count":             ("mesh_hole", "min_count", "max_count"),
-    "mesh_hole_length":            ("mesh_hole", None, "max_length_mm"),
-    "mesh_duplicate_faces_count":  ("mesh_duplicate_faces", "min_count", "max_count"),
-    "mesh_duplicate_faces_length": ("mesh_duplicate_faces", None, "max_length_mm"),
-    "gaussian_surface_noise":      ("gaussian_surface_noise", "min_sigma_mm", "max_sigma_mm"),
+    "rotation":                      ("rotation", "min_degrees", "max_degrees"),
+    "translation":                   ("translation", "min_abs_mm", "max_abs_mm"),
+    "mesh_decimation":               ("mesh_decimation", "min_reduction", "max_reduction"),
+    "mesh_discontinuity_count":      ("mesh_discontinuity", "min_count", "max_count"),
+    "mesh_discontinuity_length":     ("mesh_discontinuity", None, "max_length_mm"),
+    "mesh_duplicate_boundary_count":  ("mesh_duplicate_boundary", "min_count", "max_count"),
+    "mesh_duplicate_boundary_length": ("mesh_duplicate_boundary", None, "max_length_mm"),
+    "gaussian_surface_noise":        ("gaussian_surface_noise", "min_sigma_mm", "max_sigma_mm"),
 }
 
 
@@ -34,8 +30,8 @@ class SeveritySweep(BaseModel):
     seeds_per_level: int = 5
     # secondary knobs on the SAME leaf config, held constant across every
     # level of this marginal sweep -- e.g. {"max_length_mm": 10.0} when the
-    # primary axis is mesh_hole_count, or {"min_count": 1, "max_count": 1}
-    # when the primary axis is mesh_hole_length.
+    # primary axis is mesh_discontinuity_count, or {"min_count": 1, "max_count": 1}
+    # when the primary axis is mesh_discontinuity_length.
     fixed_params: dict[str, float | int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -115,8 +111,6 @@ def _leaf_config_with_level(sweep: SweepConfig, perturbation: str, level: float,
             continue
         disabled_kwargs.setdefault(other_attr, getattr(base_perturbations, other_attr).model_copy(update={"enabled": False}))
     disabled_kwargs[leaf_attr] = leaf
-    # isotropic_scale isn't in PERTURBATION_FIELD_MAP -- keep it at its own
-    # default (disabled by default; see config.py), not force-disabled here.
     return PerturbationConfig(**disabled_kwargs)
 
 
@@ -140,7 +134,7 @@ def _seeds_for_slot(base_seed: int, seed_index: int) -> dict[str, int]:
     """
     ss = np.random.SeedSequence([base_seed, seed_index])
     rng = np.random.default_rng(ss)
-    names = ["shape", "pose", "scale", "noise", "decimation", "mesh_hole", "mesh_duplicate_faces"]
+    names = ["shape", "pose", "noise", "decimation", "mesh_discontinuity", "mesh_duplicate_boundary"]
     return {f"{n}_seed": int(rng.integers(0, 2**31 - 1)) for n in names}
 
 
@@ -167,7 +161,7 @@ def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
             # is a pure function, so reusing the same seed_index across every
             # level of this perturbation (and across every other
             # perturbation's sweep too, at the same replicate slot) gives
-            # them the identical shape_seed/pose_seed/scale_seed/etc. A
+            # them the identical shape_seed/pose_seed/noise_seed/etc. A
             # previous version incremented a global counter here instead, so
             # no two cases ever actually shared a seed -- see CLAUDE.md's
             # "Sweep cost" section for what that broke (both the intended
