@@ -2626,7 +2626,11 @@ function renderImpactRankingChart(tab, points, varyingKeys) {
   card.className = "cs-card";
   const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
 
-  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-ink)" });
+  // --color-text (the real, theme-adaptive primary-text token: near-white in
+  // dark mode, near-black in light), not --color-ink -- another token that,
+  // like --color-surface, isn't defined anywhere in the content-system CSS
+  // and silently rendered as literal black in both themes.
+  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-text)" });
   title.textContent = `Impact on accuracy — ${tab.runId}`;
   svg.appendChild(title);
 
@@ -2639,7 +2643,7 @@ function renderImpactRankingChart(tab, points, varyingKeys) {
   impact.forEach((d, i) => {
     const y = rowsTop + i * ROW_H + ROW_H / 2;
     const label = svgEl("text", {
-      x: labelW, y, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 10, fill: "var(--color-ink)",
+      x: labelW, y, "text-anchor": "end", "dominant-baseline": "middle", "font-size": 10, fill: "var(--color-text)",
     });
     label.textContent = SEVERITY_LABELS[d.key].label;
     svg.appendChild(label);
@@ -2740,7 +2744,9 @@ async function renderUmapPanel(tab) {
   card.className = "cs-card";
   const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
 
-  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-ink)" });
+  // --color-text, same theme-token fix as the impact chart's title above --
+  // --color-ink was never a defined token.
+  const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-text)" });
   title.textContent = `Defect similarity (UMAP) — ${tab.runId}`;
   svg.appendChild(title);
 
