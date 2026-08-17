@@ -16,9 +16,11 @@ Serves:
                              cases/<id>/{case.json,metrics.json,
                              paradigm_result.json,*.stl}) — .csv/.json/.stl
                              only, anything else 404s
-    /content-system/<path>   the content-system submodule (absolute path —
+    /design-system/<path>    vendored design-system assets (absolute path —
                              see the module docstring history in git log
-                             for why this isn't a relative link)
+                             for why this isn't a relative link; used to be
+                             /content-system/<path> pointing at a git
+                             submodule, now a plain vendored directory)
     GET  /api/initial-run    {"run_id": ...} or {"run_id": null} — which run,
                              if any, to open as the first tab on load
     GET  /api/runs           list of all runs (finished-on-disk + in-flight)
@@ -50,7 +52,7 @@ from parable.jobs import RunRegistry
 from parable.sweep_config import SweepConfig
 
 _VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
-_CONTENT_SYSTEM_DIR = _VIEWER_DIR.parents[2] / "content-system"
+_DESIGN_SYSTEM_DIR = _VIEWER_DIR.parents[1] / "design-system"
 
 _CONTENT_TYPES = {
     ".html": "text/html",
@@ -135,9 +137,9 @@ def build_handler(registry: RunRegistry, initial_run_id: str | None, viewer_dir:
                     self._send_json({"error": "not found"}, code=404)
                 return
 
-            if path.startswith("/content-system/"):
-                rel = path[len("/content-system/"):]
-                resolved = _resolve_within(_CONTENT_SYSTEM_DIR, rel)
+            if path.startswith("/design-system/"):
+                rel = path[len("/design-system/"):]
+                resolved = _resolve_within(_DESIGN_SYSTEM_DIR, rel)
                 if resolved is None:
                     self.send_error(404)
                     return

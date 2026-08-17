@@ -9,22 +9,24 @@
   "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js"
 }}
 </script>
-<!-- Brand tokens: SYS-2026_CONTENT_SYSTEM/06_Code/tokens/brands/paralia.json
-     Loaded via submodule at 06_Code/content-system. Run `git submodule update --remote` to pull updates. -->
+<!-- Brand tokens vendored at 06_Code/paralia/design-system/ (copied from
+     SYS-2026_CONTENT_SYSTEM/06_Code/tokens/brands/paralia.json — no longer a
+     live submodule link). Served locally at /design-system/... by this
+     app's own viewer/server.py (see _DESIGN_SYSTEM_DIR there). -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/content-system/06_Code/tokens/brands/compiled/paralia.css">
-<link rel="stylesheet" href="/content-system/06_Code/tokens/brands/compiled/paralia-components.css">
-<link rel="stylesheet" href="/content-system/06_Code/components/components.css">
-<link rel="stylesheet" href="/content-system/06_Code/components/chip-toggle.css">
-<link rel="stylesheet" href="/content-system/06_Code/components/labeled-slider.css">
-<link rel="stylesheet" href="/content-system/06_Code/components/variant-card.css">
-<link rel="stylesheet" href="/content-system/06_Code/components/app-chrome.css">
-<script type="module" src="/content-system/06_Code/components/chip-toggle.js"></script>
-<script type="module" src="/content-system/06_Code/components/labeled-slider.js"></script>
-<script type="module" src="/content-system/06_Code/components/app-header.js"></script>
-<script type="module" src="/content-system/06_Code/components/theme-toggle.js"></script>
+<link rel="stylesheet" href="/design-system/tokens/brands/compiled/paralia.css">
+<link rel="stylesheet" href="/design-system/tokens/brands/compiled/paralia-components.css">
+<link rel="stylesheet" href="/design-system/components/components.css">
+<link rel="stylesheet" href="/design-system/components/chip-toggle.css">
+<link rel="stylesheet" href="/design-system/components/labeled-slider.css">
+<link rel="stylesheet" href="/design-system/components/variant-card.css">
+<link rel="stylesheet" href="/design-system/components/app-chrome.css">
+<script type="module" src="/design-system/components/chip-toggle.js"></script>
+<script type="module" src="/design-system/components/labeled-slider.js"></script>
+<script type="module" src="/design-system/components/app-header.js"></script>
+<script type="module" src="/design-system/components/theme-toggle.js"></script>
 <style>
   * { box-sizing: border-box; }
   /* app-chrome.css positions theme-toggle absolute against <main> (documented,
@@ -39,7 +41,7 @@
      after that stylesheet's <link>. */
   theme-toggle { position: fixed; }
 
-  /* content-system's body.light override mutes --color-ok/--color-warn/
+  /* design-system's body.light override mutes --color-ok/--color-warn/
      --color-fail relative to their :root (dark) values -- fine for general
      page chrome, but it visibly desaturates the one thing these three
      tokens are actually FOR: pass/near/fail status badges and the severity
@@ -170,7 +172,7 @@
   .generate-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
   .generate-form .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .generate-form .perturb-row { display: flex; align-items: center; gap: 10px; }
-  /* .cs-input-group sets its own display:flex (content-system components.css),
+  /* .cs-input-group sets its own display:flex (design-system components.css),
      same specificity as the browser's [hidden]{display:none} -- author rules
      win that tie, so a plain [hidden] toggle on a .cs-input-group silently
      does nothing. Same fix pattern as .view[hidden]/.rail-section[hidden]
@@ -1767,9 +1769,10 @@ function renderTabBar() {
 
 function setSlider(name, min, max, value) {
   const el = document.querySelector(`labeled-slider[name="${name}"]`);
-  // .configure() lands in the content-system submodule via a separate PR the
-  // user merges manually — guard so an unmerged submodule doesn't break the
-  // rest of the viewer, it just keeps the hardcoded default range/value.
+  // .configure() lands upstream in the content-system repo and only reaches
+  // this file's vendored design-system/ copy on a manual re-vendor — guard
+  // so a stale copy doesn't break the rest of the viewer, it just keeps the
+  // hardcoded default range/value.
   if (!el || typeof el.configure !== "function") return;
   el.configure({ min, max, value });
 }
@@ -1976,7 +1979,7 @@ function divergingDrColor(v, absMax) {
 
 // Single source of truth for pass/near/fail colors: read the same
 // --color-ok/--color-warn/--color-fail custom properties the badges use
-// (content-system/06_Code/tokens/brands/paralia.json, pinned to their
+// (design-system/tokens/brands/compiled/paralia.css, pinned to their
 // saturated dark-theme values in both themes by the body.light override
 // above) instead of a separately hand-picked palette. `stub` has no
 // equivalent badge token with theme-invariant saturation, so it stays a
@@ -2046,7 +2049,7 @@ function svgEl(tag, attrs) {
 }
 
 /* ── chart download helpers — charts set fill/stroke to raw var(--color-*)
-   strings (theme colors live in the external content-system stylesheet), so
+   strings (theme colors live in the vendored design-system stylesheet), so
    a standalone downloaded file must bake in the *computed* color at
    click-time or it renders with missing/invalid colors once detached from
    this page's stylesheets. ─────────────────────────────────────────────── */
@@ -2618,7 +2621,7 @@ function renderImpactRankingChart(tab, points, varyingKeys) {
 
   // --color-text (the real, theme-adaptive primary-text token: near-white in
   // dark mode, near-black in light), not --color-ink -- another token that,
-  // like --color-surface, isn't defined anywhere in the content-system CSS
+  // like --color-surface, isn't defined anywhere in the design-system CSS
   // and silently rendered as literal black in both themes.
   const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-text)" });
   title.textContent = `Impact on accuracy — ${tab.runId}`;
@@ -2817,7 +2820,7 @@ async function renderUmapPanel(tab) {
     const dot = svgEl("circle", {
       cx: px(p.x), cy: py(p.y), r: 2.25, fill: rgbCss(rgb), opacity: 0.85,
       // --color-panel, not --color-surface -- the latter isn't defined
-      // anywhere in the content-system token CSS, so it silently fell back
+      // anywhere in the design-system token CSS, so it silently fell back
       // to SVG's initial fill/stroke value (literal black) in both themes.
       stroke: "var(--color-panel)", "stroke-width": 0.75,
     });
