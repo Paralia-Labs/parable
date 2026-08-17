@@ -5,10 +5,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-# paradigm has no workspace/path-dependency tooling set up (plain setuptools) —
-# install it first, from its own directory, before installing parable.
-pip install -e ../paradigm
+# parable no longer imports paradigm's source at all — it talks to
+# paradigm's batch API over HTTP via paralia_sdk. paralia_sdk isn't
+# published yet, so install it first from its own directory.
+pip install -e ../paralia_sdk
 pip install -e .
+
+# mode="api" needs paradigm's batch API reachable — run it separately
+# (from paradigm/, with paradigm installed there):
+#   API_INTERNAL_SECRET=dev uvicorn paradigm.io.batch_api:app --port 8091
+# and point parable at it (defaults to localhost:8091 if unset):
+#   export PARADIGM_BATCH_API_URL=http://localhost:8091
+#   export API_INTERNAL_SECRET=dev
 
 # Run a synthetic-data generation batch
 parable run --config examples/basic_run.yaml
@@ -16,6 +24,7 @@ parable run --config examples/basic_run.yaml
 
 # Try the real paradigm call path (vs. the default config's mode: stub) —
 # edit examples/basic_run.yaml's `paradigm.mode` to `api`, or copy it first.
+# Requires the batch API running locally (see above).
 
 # Review runs in the browser (Run overview -> Case grid -> Case detail),
 # with a tab per open run and a "+ Generate a run" form — no existing run
@@ -37,7 +46,7 @@ There are no automated tests in this repo yet, and no linter/formatter configure
 
 Parable is a synthetic-test-data harness for the sibling `paradigm` project — it exists to generate cases with **known ground truth** (true origin, true axis, the exact PCA shape coefficients used) so paradigm's recovered values can be scored against something real, instead of eyeballing unlabeled patient scans. See the root `README.md` for the full data-flow diagram; the short version: generate a clean limb → perturb its pose → run paradigm → compare paradigm's recovered origin/axis against the perturbation's known ground truth → write everything to a per-case directory + a `manifest.csv` row.
 
-**`runners/paradigm_adapter.py` is the only file that imports `paradigm.api`** — every other module in this codebase is paradigm-agnostic. If you need something from paradigm, it goes through this file, and only through `paradigm.api` (never `paradigm.core`/`paradigm.io` — those are paradigm's internals and may change shape). `mode="stub"` (the config default) is not legacy scaffolding — it's the only way to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) on a machine where paradigm's `pysdf` dependency can't build (e.g. Windows without Docker); `mode="api"` genuinely calls into paradigm and, on such a machine, every case just lands as `success=False, failure_stage="sdf"` in the manifest rather than crashing, since `paradigm.api` never raises.
+**`runners/paradigm_adapter.py` is the only file that talks to paradigm** — every other module in this codebase is paradigm-agnostic. It used to do this via an in-process `from paradigm.api import ...`; parable is being extracted into its own open-source repo and can no longer import paradigm's proprietary source at all, so this now goes over HTTP instead, through `paralia_sdk.ParadigmClient` against paradigm's `io/batch_api.py` (`POST /pipeline/run`) — same never-raises contract, same field shapes, just a network call instead of a function call. See `../docs/internal-api-sdk.md` for the pattern this follows. Geometry types/utilities (`Mesh`, mesh I/O, `align_mesh_to_world_z`) come from `paralia_sdk.geometry` now too, not `paradigm.api` — that module is a vendored, non-proprietary copy (see its docstring), safe for this open-source-bound codebase to depend on directly. `mode="stub"` (the config default) is not legacy scaffolding — it's the only way to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) without a paradigm batch API reachable at all; `mode="api"` genuinely calls it, and if the service is unreachable or the pipeline itself fails, every case just lands as `success=False` (`failure_stage="adapter"` for a transport failure, whatever stage paradigm reported for a pipeline failure) in the manifest rather than crashing, since the adapter never raises.
 
 **`generators/openlimbtt/` is a license-sandboxed subpackage** — it contains OpenLimbTT-derived code and vendored data (a mean-shape STL, a PCA component matrix, a linear regression model) under CC BY-SA 4.0, scoped by its own `LICENSE`/`NOTICE.md`. That license does **not** apply to the rest of this repository. `generators/openlimbtt_adapter.py` (outside the sandbox) is the only file elsewhere that imports into it — don't add other code inside `generators/openlimbtt/`, and don't import from it anywhere except that one adapter file. The reconstruction math there fixed two real bugs found in the original OpenLimbTT script during porting (see the module docstring in `generators/openlimbtt/model.py`) — if you ever re-port from upstream, re-check for both.
 
@@ -212,7 +221,7 @@ Generation is triggerable from the browser as well as the CLI. One shared implem
 
 **Hosted deployment**: its own Railway *service*, inside paradigm's existing Railway *project* — deliberately **not** merged into paradigm's own service. Paradigm's `/run` serializes all compute behind one global lock; parable generation can run many minutes (especially real `mode="api"` with pysdf), which would stall paradigm's live heatmap viewer for anyone using it concurrently if they shared a process. See `parable/README.md`'s "Hosted deployment" section for the exact Railway/Vercel setup steps (a few account-level clicks, not a from-scratch build — reuses paradigm's project-level `API_INTERNAL_SECRET`/`ALLOWED_ORIGINS` shared variables). **Confirmed working end-to-end** on `paralia.io/apps/parable`: generate (both `stub` and real `mode="api"`), live progress, thumbnails, case detail, multi-tab, cancel, close — this isn't a theoretical design, it's been exercised live. The three real bugs it took to get there (private-repo git clone, `railway.toml` location, the gitignored vendor asset below) are each documented at the point they'd bite again.
 
-**This service's Railway Root Directory is `06_Code/paralia`, not `06_Code/paralia/parable`** (Dockerfile Path is set separately, to `parable/Dockerfile`) — `Dockerfile` needs `paradigm/` visible as a build-context sibling so it can `COPY` paradigm's source and `pip install` it from that local path. The first version of this Dockerfile instead tried `pip install "paradigm[sdf] @ git+https://github.com/kotegc/Paralia.git#subdirectory=06_Code/paralia/paradigm"` and failed in production: `kotegc/Paralia` is a **private** repo, and that `pip`-driven git clone has no credentials of its own inside the Docker build (`fatal: could not read Username for 'https://github.com'`) — Railway's own GitHub integration had already checked the repo out once, with proper auth, and the fix is to reuse that checkout via `COPY` instead of asking `pip` to redundantly re-clone the same private repo without auth. If you ever need to add another cross-directory dependency to this Dockerfile, this is the pattern to follow — not a second git URL.
+**This service's Railway Root Directory is `06_Code/paralia`, not `06_Code/paralia/parable`** (Dockerfile Path is set separately, to `parable/Dockerfile`) — `Dockerfile` needs `paralia_sdk/` visible as a build-context sibling so it can `COPY` it and `pip install` it from that local path (`paralia_sdk` isn't published yet). This used to be `paradigm/` instead, for the same private-repo-git-clone-has-no-auth-inside-Docker reason documented below — that reasoning still applies to `paralia_sdk` today, and will stop applying once it's actually published, at which point this `COPY` step goes away and `paralia_sdk` becomes an ordinary `requirements.txt` entry. The original problem, for the record: the first version of this Dockerfile tried `pip install "paradigm[sdf] @ git+https://github.com/kotegc/Paralia.git#subdirectory=06_Code/paralia/paradigm"` and failed in production because `kotegc/Paralia` is a **private** repo and that `pip`-driven git clone has no credentials of its own inside the Docker build (`fatal: could not read Username for 'https://github.com'`) — Railway's own GitHub integration had already checked the repo out once, with proper auth, and the fix was to reuse that checkout via `COPY` instead of asking `pip` to redundantly re-clone the same private repo without auth. If you ever need to add another not-yet-published cross-directory dependency to this Dockerfile, this is the pattern to follow — not a git URL.
 
 **`06_Code/paralia/railway.toml` (not inside `parable/`) belongs to this service** — Railway auto-discovers `railway.toml` *at whatever Root Directory is currently set to*, so the file has to live at the same level as that setting, not at the Dockerfile's own directory. This bit twice in a row while first standing this up: Root Directory got updated without moving the file (so it stayed undiscovered at the old location, and Railway silently fell back to its own auto-detect builder, "railpack," which fails on a directory holding several unrelated projects). If Root Directory ever changes again, move this file with it in the same commit.
 

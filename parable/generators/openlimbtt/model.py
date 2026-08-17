@@ -38,7 +38,7 @@ from typing import Optional
 
 import numpy as np
 
-from paradigm.api import Mesh, read_stl_raw, weld_triangle_soup, align_mesh_to_world_z
+from paralia_sdk.geometry import Mesh, read_stl_raw, weld_triangle_soup, align_mesh_to_world_z
 
 _DATA_DIR = Path(__file__).parent / "data"
 _MEAN_STL = _DATA_DIR / "Mean-Limb.stl"

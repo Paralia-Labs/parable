@@ -10,7 +10,7 @@ from typing import Optional
 
 import numpy as np
 
-from paradigm.api import Mesh, write_stl
+from paralia_sdk.geometry import Mesh, write_stl
 from parable.generators.openlimbtt.model import reconstruct
 
 

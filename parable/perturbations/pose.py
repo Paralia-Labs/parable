@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from paradigm.api import Mesh
+from paralia_sdk.geometry import Mesh
 from parable.config import PerturbationConfig
 from parable.math_utils import random_unit_vector, rotation_matrix
 from parable.types import GroundTruth

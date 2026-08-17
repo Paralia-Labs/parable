@@ -1,53 +1,76 @@
 from __future__ import annotations
 
+import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Optional
 
+from paralia_sdk.geometry import read_mesh
+from paralia_sdk.paradigm_client import ParadigmClient
+
 from parable.types import ParadigmResult
+
+# One client per process, pointed at whatever paradigm batch API this
+# machine should talk to — a locally-run `uvicorn paradigm.io.batch_api:app`
+# during dev, or a deployed instance in hosted mode. Never hardcode a URL
+# here; every caller of run_paradigm(mode="api") is expected to have this
+# set, the same way API_INTERNAL_SECRET is expected to be set.
+_PARADIGM_BATCH_API_URL = os.environ.get("PARADIGM_BATCH_API_URL", "http://localhost:8091")
+_client = ParadigmClient(_PARADIGM_BATCH_API_URL)
 
 
 def run_paradigm(mesh_path: Optional[Path] = None, mesh: Any = None, case_id: str = "",
                  mode: str = "stub",
                  save_intermediates: bool = False,
                  output_dir: Optional[Path] = None,
-                 sdf_backend: str = "pysdf",
-                 params=None) -> ParadigmResult:
-    """Run Paradigm through its stable public API (`paradigm.api`).
+                 sdf_backend: str = "pysdf") -> ParadigmResult:
+    """Run Paradigm through its network batch API (`paralia_sdk.ParadigmClient`).
 
     This module is the only place in parable that should know how to call
-    paradigm. `mode="api"` genuinely calls into paradigm.api — on this
-    machine (no pysdf), every case lands as
-    `success=False, failure_stage="sdf"` rather than crashing, since
-    paradigm.api never raises.
+    paradigm. `mode="api"` genuinely calls paradigm's deployed/local batch
+    service over HTTP — parable no longer has paradigm's source available to
+    import (it's a proprietary sibling app, parable is open source), so this
+    replaced an earlier in-process `paradigm.api` call with an HTTP one
+    against the exact same underlying pipeline. Same never-raises contract:
+    a paradigm-side failure (e.g. the service is unreachable, or the pipeline
+    itself fails) comes back as `success=False, failure_stage=...` rather
+    than an exception, matching `paradigm.api.run_scan_pipeline`'s own
+    behavior — a batch harness calling this hundreds of times shouldn't have
+    to wrap every call in its own try/except.
 
-    `mode="stub"` (default) is not legacy scaffolding: since paradigm's
-    `pysdf` dependency can't build here at all, it's the only way to exercise
-    the rest of the harness (generation, perturbation, ground truth, manifest
-    writing) locally, independent of paradigm's availability.
+    `mode="stub"` (default) is not legacy scaffolding: it's the only way to
+    exercise the rest of the harness (generation, perturbation, ground truth,
+    manifest writing) without a paradigm service reachable at all (e.g. no
+    `PARADIGM_BATCH_API_URL` running locally).
 
-    Exactly one of `mesh_path`/`mesh` should be given (mirrors
-    `paradigm.api.ParadigmInput`'s own mesh_path/mesh duality) — `mesh` skips
-    the disk round trip entirely, used for the in-memory clean-baseline
-    invocation in `cli.py::_run_one_case` (see parable/CLAUDE.md's
-    "Validation metrics -- design").
-
-    `sdf_backend` is ignored when an explicit `params` is given (params wins).
-    Otherwise a `PipelineParams(sdf_backend=sdf_backend)` is built here, so
-    callers (cli.py) never need to import paradigm.api types directly.
+    Exactly one of `mesh_path`/`mesh` should be given — `mesh` skips the disk
+    round trip entirely, used for the in-memory clean-baseline invocation in
+    `cli.py::_run_one_case` (see parable/CLAUDE.md's "Validation metrics --
+    design"). The old in-process contract also accepted an explicit `params`
+    (a `PipelineParams`) that, when given, overrode `sdf_backend` entirely —
+    dropped here since no caller in this codebase ever passed one (confirmed
+    via grep across the whole repo before removing it); `sdf_backend` is the
+    only pipeline knob the network API takes.
     """
     start = time.perf_counter()
 
     if mode == "api":
         try:
-            from paradigm.api import ParadigmInput, run_scan_pipeline, PipelineParams
-
-            result = run_scan_pipeline(ParadigmInput(
-                mesh_path=mesh_path, mesh=mesh, case_id=case_id,
-                params=params or PipelineParams(sdf_backend=sdf_backend),
-                save_intermediates=save_intermediates,
-                output_dir=output_dir,
-            ))
+            resolved_mesh = mesh if mesh is not None else read_mesh(str(mesh_path))
+            result = _client.run_pipeline(
+                resolved_mesh, case_id=case_id, sdf_backend=sdf_backend,
+                include_heatmap=save_intermediates,
+            )
+            artifacts: dict = {}
+            if save_intermediates and result.heatmap is not None:
+                if output_dir is None:
+                    raise ValueError("output_dir is required when save_intermediates=True")
+                output_dir.mkdir(parents=True, exist_ok=True)
+                heatmap_path = output_dir / f"{case_id}_heatmap.json"
+                with open(heatmap_path, "w") as fh:
+                    json.dump(result.heatmap, fh)
+                artifacts = {"heatmap_json": str(heatmap_path)}
             return ParadigmResult(
                 success=result.success,
                 recovered_origin=result.origin,
@@ -55,13 +78,13 @@ def run_paradigm(mesh_path: Optional[Path] = None, mesh: Any = None, case_id: st
                 failure_stage=result.failure_stage,
                 failure_reason=result.failure_reason,
                 runtime_seconds=time.perf_counter() - start,
-                artifacts=result.artifacts,
+                artifacts=artifacts,
                 raw_metrics=result.metrics,
                 cap_detected=result.metrics.get("cap_detected"),
             )
         except Exception as exc:
-            # e.g. paradigm isn't installed at all — don't let one case's
-            # adapter failure abort the whole harness run.
+            # e.g. the paradigm batch service isn't reachable at all — don't
+            # let one case's adapter failure abort the whole harness run.
             return ParadigmResult(
                 success=False,
                 recovered_origin=None,

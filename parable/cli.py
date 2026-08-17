@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from paradigm.api import write_stl
+from paralia_sdk.geometry import write_stl
 from parable.config import load_config
 from parable.generators.openlimbtt_adapter import generate_clean_limb
 from parable.perturbations.pose import apply_pose_perturbation
