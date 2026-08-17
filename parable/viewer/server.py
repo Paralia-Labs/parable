@@ -52,7 +52,7 @@ from parable.jobs import RunRegistry
 from parable.sweep_config import SweepConfig
 
 _VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
-_DESIGN_SYSTEM_DIR = _VIEWER_DIR.parents[1] / "design-system"
+_DESIGN_SYSTEM_DIR = _VIEWER_DIR.parents[0] / "design-system"
 
 _CONTENT_TYPES = {
     ".html": "text/html",

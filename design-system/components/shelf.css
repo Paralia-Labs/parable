@@ -1,0 +1,124 @@
+/* ==========================================================================
+   Shelf — app-launcher tray
+   Reads level-2 component tokens (--shelf-*) with fallbacks so it works even
+   without brand tokens loaded. Unlike .cs-card, bg/border/text/label-color
+   are NOT primitive-token-driven — see _doc in tokens/_starter/components.json
+   for why: this component is meant to stay a fixed dark surface regardless
+   of whether the page is using a light theme class.
+
+   Usage pattern:
+     <div class="cs-shelf">
+       <a class="cs-shelf__tile" href="/apps/paradigm">
+         <span class="cs-shelf__icon-frame">
+           <img class="cs-shelf__icon" src="..." alt="Paradigm">
+         </span>
+         <span class="cs-shelf__label">Paradigm</span>
+       </a>
+       <span class="cs-shelf__tile cs-shelf__tile--inactive" aria-disabled="true">
+         <span class="cs-shelf__icon-frame">
+           <img class="cs-shelf__icon" src="..." alt="">
+         </span>
+         <span class="cs-shelf__label">Parasol</span>
+       </span>
+       <a class="cs-btn cs-btn--outline-white cs-shelf__action" href="/tour">Take a tour</a>
+     </div>
+
+   Icons aren't assumed to be square: .cs-shelf__icon-frame reserves a fixed
+   square slot (so every tile lines up the same regardless of each icon's
+   native aspect ratio), and .cs-shelf__icon fills that frame's width with
+   auto height, centered vertically — width is the consistent dimension
+   across an icon set, not height.
+   ========================================================================== */
+
+.cs-shelf {
+  display:         flex;
+  align-items:     center;
+  justify-content: flex-start;
+  width:            100%;
+  max-width:        var(--shelf-max-width,  640px);
+  gap:              var(--shelf-gap,       28px);
+  border-radius:    var(--shelf-radius,    12px);
+  padding:          var(--shelf-padding-y, 14px) var(--shelf-padding-x, 20px);
+  background:       var(--shelf-bg,        #111720);
+  border:           1px solid var(--shelf-border, #232b3b);
+  box-shadow:       var(--shelf-inset-shadow, inset 0 2px 8px rgba(0, 0, 0, 0.45));
+}
+
+/* Optional trailing action (e.g. a "Take a tour" button) pinned flush to the
+   shelf's right edge, regardless of how many tiles precede it. The gap this
+   leaves between the last tile and the action is the "room to grow" look. */
+.cs-shelf__action {
+  margin-left: auto;
+}
+
+.cs-shelf__tile {
+  display:         flex;
+  flex-direction:  column;
+  align-items:     center;
+  justify-content: center;
+  gap:             6px;
+  width:           var(--shelf-tile-size, 56px);
+  text-decoration: none;
+  cursor:          pointer;
+}
+
+.cs-shelf__icon-frame {
+  width:           var(--shelf-icon-size, 30px);
+  height:          var(--shelf-icon-size, 30px);
+  display:         flex;
+  align-items:     center;
+  justify-content: center;
+}
+
+.cs-shelf__icon {
+  width:      100%;
+  height:     auto;
+  display:    block;
+  transition: transform .15s ease;
+  filter:     drop-shadow(var(--shelf-icon-shadow, 0 3px 6px rgba(0, 0, 0, 0.4)));
+}
+
+.cs-shelf__tile:hover .cs-shelf__icon,
+.cs-shelf__tile:focus-visible .cs-shelf__icon {
+  transform: translateY(var(--shelf-icon-hover-translate, -3px)) scale(var(--shelf-icon-hover-scale, 1.15));
+}
+
+.cs-shelf__label {
+  font-family: var(--font-ui, inherit);
+  font-size:   var(--shelf-label-font-size, 11px);
+  color:       var(--shelf-label-color, #8394a8);
+  transition:  color .12s;
+  text-align:  center;
+}
+
+.cs-shelf__tile:hover .cs-shelf__label,
+.cs-shelf__tile:focus-visible .cs-shelf__label {
+  color: var(--shelf-text, #e5ebf2);
+}
+
+.cs-shelf__tile:focus-visible {
+  outline:        2px solid var(--color-accent, #2457ff);
+  outline-offset: 2px;
+  border-radius:  4px;
+}
+
+/* Inactive / not-yet-launchable tiles — desaturated + dimmed. These are plain
+   (non-anchor) elements with no href and no tabindex, so they're already
+   unclickable and out of tab order without needing pointer-events: none —
+   leaving hover enabled lets them still give subtle feedback (a smaller
+   icon-hover-scale below) instead of feeling completely dead. */
+.cs-shelf__tile--inactive {
+  cursor: default;
+}
+.cs-shelf__tile--inactive .cs-shelf__icon {
+  /* filter doesn't merge across rules — restate the base drop-shadow
+     alongside grayscale so inactive icons keep both */
+  filter:  grayscale(1) drop-shadow(var(--shelf-icon-shadow, 0 3px 6px rgba(0, 0, 0, 0.4)));
+  opacity: var(--shelf-inactive-opacity, 0.4);
+}
+.cs-shelf__tile--inactive .cs-shelf__label {
+  opacity: var(--shelf-inactive-opacity, 0.4);
+}
+.cs-shelf__tile--inactive:hover .cs-shelf__icon {
+  transform: translateY(var(--shelf-icon-hover-translate, -3px)) scale(var(--shelf-icon-hover-scale-inactive, 1.05));
+}

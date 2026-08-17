@@ -5,16 +5,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-# parable no longer imports paradigm's source at all — it talks to
-# paradigm's batch API over HTTP via paralia_sdk. paralia_sdk isn't
-# published yet, so install it first from its own directory.
-pip install -e ../paralia_sdk
+# parable doesn't import paradigm's source at all — it's proprietary and
+# closed-source, not part of this repo. parable talks to it over HTTP via
+# paralia_sdk (github.com/kotegc/paralia_sdk, pulled in automatically).
 pip install -e .
 
-# mode="api" needs paradigm's batch API reachable — run it separately
-# (from paradigm/, with paradigm installed there):
-#   API_INTERNAL_SECRET=dev uvicorn paradigm.io.batch_api:app --port 8091
-# and point parable at it (defaults to localhost:8091 if unset):
+# mode="api" needs a paradigm batch API reachable — that's paradigm's own
+# deployment, outside this repo. Point parable at whatever instance you
+# have access to (defaults to localhost:8091 if unset):
 #   export PARADIGM_BATCH_API_URL=http://localhost:8091
 #   export API_INTERNAL_SECRET=dev
 
@@ -187,12 +185,12 @@ A **field-comparison card** at Case Detail (`renderFieldComparisonCard`, gated o
 
 ## Performance: perturbations run in memory, `mesh_io.py` is vectorized
 
-Profiling a single case (see `01_Docs/Design_Rationale/070526_Parable_Performance_Trade_Study_0.0.md` at the `PAR-2026_PARALIA` project root — three levels up from this file — for the full data) found that **73% of per-case time was spent in `paradigm.api.write_stl`**, specifically its per-triangle `_face_normal`/`np.cross` calls — not in any perturbation's own math. Two fixes, both provably output-preserving (verified byte-identical / value-identical against the old code, not just "similar"):
+Profiling a single case (full write-up lives in Paralia's internal design-rationale history, not in this repo) found that **73% of per-case time was spent in the old in-process paradigm mesh writer**, specifically its per-triangle `_face_normal`/`np.cross` calls — not in any perturbation's own math. Two fixes, both provably output-preserving (verified byte-identical / value-identical against the old code, not just "similar"):
 
-- **`cli.py::_run_one_case` owns all mesh I/O now; perturbation functions don't touch disk.** The clean mesh is read once (returned directly by `generators/openlimbtt_adapter.py::generate_clean_limb` alongside the PCA coefficients, not re-read from the file it just wrote) and the final mesh is written once, instead of every one of the five stages reading its input STL and writing its output STL. `shape.save_perturbation_intermediates: bool = False` (in `config.py::ShapeConfig`) opts back into writing every stage's mesh (`perturbed_pose.stl`, `perturbed_decimation.stl`, `perturbed_mesh_discontinuity.stl`, `perturbed_mesh_duplicate_boundary.stl`) for debugging one stage in isolation — mirrors the existing `save_bone_mesh`/`paradigm.save_intermediates` opt-in-artifact convention.
-- **`paradigm/paradigm/io/mesh_io.py`'s binary STL reader/writer is vectorized** (numpy structured-array I/O instead of a per-triangle `struct.pack`/`struct.unpack` loop with one `np.cross` call per triangle). This lives in the sibling `paradigm` package, not here — see `paradigm/CLAUDE.md` for the details, and re-run the byte-identity check described in the trade study doc if you ever touch `_parse_stl_binary_raw`/`_write_stl_fh` again.
+- **`cli.py::_run_one_case` owns all mesh I/O now; perturbation functions don't touch disk.** The clean mesh is read once (returned directly by `generators/openlimbtt_adapter.py::generate_clean_limb` alongside the PCA coefficients, not re-read from the file it just wrote) and the final mesh is written once, instead of every one of the five stages reading its input STL and writing its output STL. `shape.save_perturbation_intermediates: bool = False` (in `config.py::ShapeConfig`) opts back into writing every stage's mesh (`perturbed_pose.stl`, `perturbed_decimation.stl`, `perturbed_mesh_discontinuity.stl`, `perturbed_mesh_duplicate_boundary.stl`) for debugging one stage in isolation — mirrors the existing `save_bone_mesh`/paradigm's own opt-in-artifact convention.
+- **`paralia_sdk.geometry`'s binary STL reader/writer is vectorized** (numpy structured-array I/O instead of a per-triangle `struct.pack`/`struct.unpack` loop with one `np.cross` call per triangle) — see that package's own source if you ever touch STL I/O again; re-verify byte-identity against the old per-triangle approach if you do.
 
-Combined, these took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally, with confirmed linear scaling to 50 cases (~6.5s). `mesh_discontinuity.py`'s own growth-loop algorithm was also optimized (O(1)-amortized frontier pop via swap-with-last instead of rebuilding `list(frontier)` from a `set` every growth step, plus rejection sampling instead of an O(n_faces) candidate-list rebuild per discontinuity) and `_build_face_adjacency` was vectorized (one numpy sort instead of ~3×n_faces individual dict inserts) — both real but much smaller contributors than the two fixes above; profiling showed `mesh_discontinuity`'s own cost wasn't the bottleneck even at aggressive settings (8 discontinuities, 80mm max length), which is why it's listed last. **Parallelizing case generation across CPU cores was deliberately deferred** (see the trade study doc's Option D) — highest ceiling for large batches, but touches the live progress/cancel logic shared with the web viewer's job queue (`jobs.py::RunRegistry`), which needs its own careful testing pass.
+Combined, these took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally, with confirmed linear scaling to 50 cases (~6.5s). `mesh_discontinuity.py`'s own growth-loop algorithm was also optimized (O(1)-amortized frontier pop via swap-with-last instead of rebuilding `list(frontier)` from a `set` every growth step, plus rejection sampling instead of an O(n_faces) candidate-list rebuild per discontinuity) and `_build_face_adjacency` was vectorized (one numpy sort instead of ~3×n_faces individual dict inserts) — both real but much smaller contributors than the two fixes above; profiling showed `mesh_discontinuity`'s own cost wasn't the bottleneck even at aggressive settings (8 discontinuities, 80mm max length), which is why it's listed last. **Parallelizing case generation across CPU cores was deliberately deferred** — highest ceiling for large batches, but touches the live progress/cancel logic shared with the web viewer's job queue (`jobs.py::RunRegistry`), which needs its own careful testing pass.
 
 **Review viewer** (`viewer/`, served by `parable viewer`): a 3-level app (Run overview → Case grid → Case detail) with a tab per open run, pure client-side vanilla JS + Three.js. Two additive fields exist purely to support it: `manifest.csv`'s `runtime_seconds` column, and a `run_meta.json` sidecar (`paradigm_mode`, written once per run) — neither is read by anything in the generation/evaluation pipeline itself. Status classification (pass/near-threshold/fail/stub) lives entirely in the viewer's JS, not in Python. Stub-mode runs and harness-level failures (`failure_stage == "harness"`, no case directory written at all) are excluded from overview statistics since they aren't real algorithm performance.
 

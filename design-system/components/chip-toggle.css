@@ -1,0 +1,25 @@
+/* chip-toggle — reads level-2 component vars with generic fallbacks */
+
+chip-toggle {
+  display:       inline-block;
+  font-size:     var(--chip-font-size,   11px);
+  font-family:   var(--chip-font-family, inherit);
+  padding:       var(--chip-padding-y,   0.5em) var(--chip-padding-x, 0.9em);
+  border:        1px solid var(--color-rule, #ddd);
+  border-radius: var(--chip-radius,      999px);
+  color:         var(--color-muted,      #666);
+  cursor:        pointer;
+  user-select:   none;
+  transition:    color .1s, background .1s, border-color .1s;
+}
+
+chip-toggle.on {
+  color:        #fff;
+  background:   var(--color-accent, #2457ff);
+  border-color: var(--color-accent, #2457ff);
+}
+
+chip-toggle:focus-visible {
+  outline:        2px solid var(--color-accent, #2457ff);
+  outline-offset: 2px;
+}

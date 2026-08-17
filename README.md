@@ -61,8 +61,7 @@ parable/
   pyproject.toml
   requirements.txt           # pip deps for the hosted API's Docker image (mirrors paradigm's own)
   Dockerfile                 # hosted API, deployed as its own Railway service (see io/api.py's docstring)
-                              #   NOTE: railway.toml for this service lives one level up, at
-                              #   06_Code/paralia/railway.toml, not here — see that file's own comment
+  railway.toml                #   Railway service config for the Dockerfile above
   README.md
   examples/
     basic_run.yaml
@@ -164,7 +163,7 @@ from paradigm.api import ParadigmInput, run_scan_pipeline
 result = run_scan_pipeline(ParadigmInput(mesh_path=case.paths.perturbed_mesh, case_id=case.case_id))
 ```
 
-`parable.runners.paradigm_adapter` also supports `mode="stub"` (the config default), a fixed fake result used to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) independent of paradigm — not legacy scaffolding, but a deliberate option for environments where paradigm's `pysdf` dependency isn't available (confirmed broken on Windows without Docker; `mode="api"` still runs safely there, since `paradigm.api` never raises — every case just lands as `success=False, failure_stage="sdf"` in the manifest instead of crashing the run).
+`parable.runners.paradigm_adapter` also supports `mode="stub"` (the config default), a fixed fake result used to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) with no paradigm access at all — not legacy scaffolding, but a deliberate option for anyone who doesn't have (or doesn't want to run) a paradigm batch API instance; `mode="api"` still runs safely without one reachable, since the adapter never raises — every case just lands as `success=False, failure_stage="adapter"` (or whatever stage paradigm itself reports) in the manifest instead of crashing the run.
 
 ## Quick start
 
@@ -172,11 +171,15 @@ result = run_scan_pipeline(ParadigmInput(mesh_path=case.paths.perturbed_mesh, ca
 cd parable
 python -m venv .venv
 source .venv/bin/activate
-pip install -e ../paradigm   # paradigm has no workspace/path-dependency tooling set up; install it first
-pip install -e .
+pip install -e .   # pulls paralia_sdk straight from github.com/kotegc/paralia_sdk
 parable run --config examples/basic_run.yaml
 parable viewer --run runs/dev_run   # or just `parable viewer` — generate directly from the browser
 ```
+
+`mode="api"` runs (below) additionally need a reachable paradigm batch API — set
+`PARADIGM_BATCH_API_URL`/`API_INTERNAL_SECRET` to point at one (paradigm itself is a
+proprietary, closed-source service; `mode="stub"`, the default, works fully offline
+with no paradigm access at all).
 
 The default run writes to:
 
@@ -201,7 +204,7 @@ If a single case raises unexpectedly, `cli.py` catches it and records a `failure
 
 The five-stage perturbation chain runs entirely in memory — each `apply_x_perturbation` is a pure `Mesh -> Mesh` transform with no disk I/O of its own; `cli.py::_run_one_case` reads the clean mesh once and writes the final perturbed mesh once, instead of every stage round-tripping through its own STL file. Set `shape.save_perturbation_intermediates: true` to restore a per-stage STL file for debugging one perturbation in isolation (default `false`, the fast path).
 
-This, plus a matching fix to `paradigm`'s binary STL reader/writer (vectorized numpy I/O instead of a per-triangle Python loop — see `paradigm/CLAUDE.md`), took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally (~8x), with confirmed linear scaling to 50 cases. Full profiling data, the options considered, and why each was (or wasn't) worth doing live in `01_Docs/Design_Rationale/070526_Parable_Performance_Trade_Study_0.0.md` at the `PAR-2026_PARALIA` project root (three levels up from this file, not inside `parable/` or `06_Code/`) — read that before changing perturbation I/O patterns or `mesh_io.py` again.
+This, plus a matching fix to paradigm's own binary STL reader/writer (vectorized numpy I/O instead of a per-triangle Python loop — paradigm is closed-source, not part of this repo), took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally (~8x), with confirmed linear scaling to 50 cases. The full profiling write-up lives in Paralia's internal design-rationale history, not in this repo — read `parable/parable/generators/openlimbtt/model.py` and `parable/parable/perturbations/*.py` themselves for the current in-memory I/O pattern before changing it.
 
 ## Severity sweeps — dose-response curves against a pass/fail threshold
 

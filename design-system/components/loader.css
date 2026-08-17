@@ -1,0 +1,15 @@
+/* cs-loader — full-screen loading/transition screen.
+ * Register loader.js for the animated <cs-loader> web component.
+ * This file provides a bare fallback display for environments without JS.
+ *
+ * Usage: <cs-loader>Loading…</cs-loader>
+ */
+
+cs-loader {
+  display:         flex;
+  flex-direction:  column;
+  align-items:     center;
+  justify-content: center;
+  min-height:      100dvh;
+  background:      var(--color-bg, #0b0e15);
+}
