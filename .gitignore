@@ -1,0 +1,27 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Generated run output (not source)
+runs/*/
+!runs/dev_run/
+
+# Generated per-case meshes are binary and regenerable; the blanket rule
+# below covers them, with an explicit un-ignore for OpenLimbTT's vendored
+# input data (needed at runtime by generators/openlimbtt/model.py — this
+# bit a fresh Railway deploy once when it wasn't un-ignored, see git log)
+*.stl
+*.obj
+*.ply
+!parable/generators/openlimbtt/data/*.stl
