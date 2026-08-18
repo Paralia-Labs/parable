@@ -7,7 +7,7 @@ Current scope:
 - Generate anatomically plausible synthetic limb cases via a real port of [OpenLimbTT](https://github.com/abel-research/OpenLimbTT)'s PCA statistical shape model.
 - Apply controlled, cumulative perturbations — pose (random rotation + translation), mesh decimation, mesh discontinuities and duplicate boundaries (topology defects), and gaussian surface noise — each independently enabled and each sampling its own severity per case from a `min`/`max` range.
 - Store ground truth for every case (true origin/axis, the transform applied, the PCA coefficients used to generate the shape).
-- Run `paradigm` (a proprietary, separately-hosted service) over its network API, via the [`paralia_sdk`](https://github.com/kotegc/paralia_sdk) client.
+- Run `paradigm` (a proprietary, separately-hosted service) over its network API, via the [`paralia_sdk`](https://github.com/Paralia-Labs/paralia_sdk) client.
 - Compute origin/axis recovery metrics.
 - Save run manifests, per-case metadata, and artifacts.
 
@@ -155,7 +155,7 @@ All OpenLimbTT-derived code and vendored data (the STL mean shape, the PCA compo
 
 ## Boundary with paradigm
 
-`paradigm` is a separate, proprietary, closed-source service — `parable` never imports its code, only calls its network API through [`paralia_sdk`](https://github.com/kotegc/paralia_sdk)'s `ParadigmClient`. `parable/runners/paradigm_adapter.py` is the only file in this codebase that talks to paradigm at all; every other module is paradigm-agnostic.
+`paradigm` is a separate, proprietary, closed-source service — `parable` never imports its code, only calls its network API through [`paralia_sdk`](https://github.com/Paralia-Labs/paralia_sdk)'s `ParadigmClient`. `parable/runners/paradigm_adapter.py` is the only file in this codebase that talks to paradigm at all; every other module is paradigm-agnostic.
 
 ```python
 from paralia_sdk import ParadigmClient
@@ -172,7 +172,7 @@ result = client.run_pipeline(mesh, case_id=case.case_id)
 cd parable
 python -m venv .venv
 source .venv/bin/activate
-pip install -e .   # pulls paralia_sdk straight from github.com/kotegc/paralia_sdk
+pip install -e .   # pulls paralia_sdk straight from github.com/Paralia-Labs/paralia_sdk
 parable run --config examples/basic_run.yaml
 parable viewer --run runs/dev_run   # or just `parable viewer` — generate directly from the browser
 ```

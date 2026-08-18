@@ -1,7 +1,7 @@
 numpy>=1.24
 pydantic>=2.0
 pyyaml>=6.0
-paralia_sdk @ git+https://github.com/kotegc/paralia_sdk.git@main
+paralia_sdk @ git+https://github.com/Paralia-Labs/paralia_sdk.git@main
 scikit-learn
 fast-simplification
 fastapi>=0.110

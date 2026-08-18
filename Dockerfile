@@ -1,5 +1,5 @@
 # Build context is this repo's own root — no sibling directories needed.
-# paralia_sdk is a public repo now (github.com/kotegc/paralia_sdk), so pip
+# paralia_sdk is a public repo now (github.com/Paralia-Labs/paralia_sdk), so pip
 # can clone and install it directly during the build; the local-sibling-COPY
 # workaround this file used to need (when its dependencies lived in a
 # private monorepo) no longer applies.
