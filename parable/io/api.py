@@ -1,25 +1,21 @@
 """
-Hosted FastAPI backend for parable — deployed as its own Railway *service*
-inside paradigm's existing Railway *project* (not merged into paradigm's own
-service: parable generation can run many minutes, and sharing paradigm's
-single compute lock would stall its live heatmap viewer for anyone using it
-concurrently).
+Hosted FastAPI backend for parable — deployed as its own standalone service,
+not merged into anything else: generation can run many minutes, and sharing
+a single compute lock/queue with unrelated work would stall it.
 
 NOT the same thing as parable.viewer.server (the local stdlib devserver) —
-this is the HTTP transport for the hosted embed, reached only through the
-Website's server-side proxy routes (Website/src/pages/api/parable/*), never
-directly from the browser. Both wrap the same RunRegistry (parable.jobs),
-mirroring how paradigm.io.api/io.devserver both wrap io.service.
+this is the HTTP transport for a hosted deployment, reached only through a
+consuming application's own server-side proxy (never directly from a
+browser). Both wrap the same RunRegistry (parable.jobs).
 
-Ephemeral by design (matches paradigm's own in-memory `_uploads` dict
-precedent): runs live in a scratch directory on the container's local disk,
-lost on restart — no persistent volume, no database.
+Ephemeral by design: runs live in a scratch directory on the container's
+local disk, lost on restart — no persistent volume, no database.
 
 Run locally:
     uvicorn parable.io.api:app --reload --port 8090
 
 Deploy:
-    Railway (new service, same project as paradigm) -> Dockerfile ->
+    Dockerfile + railway.toml at this repo's root ->
     uvicorn parable.io.api:app --host 0.0.0.0 --port $PORT
 """
 

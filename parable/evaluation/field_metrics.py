@@ -10,11 +10,12 @@ def load_dr_grid(heatmap_json_path: Path) -> tuple[np.ndarray, int, int]:
     """Reads a paradigm save_intermediates heatmap.json artifact and returns
     the flat "dr" array reshaped to (U, V) row-major, plus U and V.
 
-    paradigm.api's ParadigmOutput never exposes the dr array directly (only
-    dr_min/dr_max in its metrics dict) -- the full field only exists on disk,
-    via io/export.py::heatmap_to_dict()'s "dr" flat array. This is why field
-    self-consistency scoring requires save_intermediates=True on both the
-    perturbed and clean-baseline invocations.
+    paralia_sdk's ParadigmRunResult never exposes the dr array directly
+    (only dr_min/dr_max in its metrics dict) -- the full field only exists
+    in the optional heatmap payload, written to disk here as heatmap.json.
+    This is why field self-consistency scoring requires
+    save_intermediates=True on both the perturbed and clean-baseline
+    invocations.
     """
     with heatmap_json_path.open("r", encoding="utf-8") as f:
         data = json.load(f)

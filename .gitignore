@@ -14,8 +14,7 @@ dist/
 Thumbs.db
 
 # Generated run output (not source)
-runs/*/
-!runs/dev_run/
+runs/
 
 # Generated per-case meshes are binary and regenerable; the blanket rule
 # below covers them, with an explicit un-ignore for OpenLimbTT's vendored

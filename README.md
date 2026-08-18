@@ -7,7 +7,7 @@ Current scope:
 - Generate anatomically plausible synthetic limb cases via a real port of [OpenLimbTT](https://github.com/abel-research/OpenLimbTT)'s PCA statistical shape model.
 - Apply controlled, cumulative perturbations — pose (random rotation + translation), mesh decimation, mesh discontinuities and duplicate boundaries (topology defects), and gaussian surface noise — each independently enabled and each sampling its own severity per case from a `min`/`max` range.
 - Store ground truth for every case (true origin/axis, the transform applied, the PCA coefficients used to generate the shape).
-- Run `paradigm` through its stable in-process API boundary (`paradigm.api`).
+- Run `paradigm` (a proprietary, separately-hosted service) over its network API, via the [`paralia_sdk`](https://github.com/kotegc/paralia_sdk) client.
 - Compute origin/axis recovery metrics.
 - Save run manifests, per-case metadata, and artifacts.
 
@@ -30,10 +30,10 @@ flowchart TD
     end
 
     subgraph Run["3 . Run paradigm"]
-        E --> G["paradigm.api.run_scan_pipeline\n(ParadigmInput: mesh, params)"]
-        G --> H{"pysdf available?"}
-        H -->|"yes (Docker/CI)"| I["ParadigmOutput:\norigin, primary_axis, cap info,\ndr_min/max, debug"]
-        H -->|"no (e.g. this machine)"| J["ParadigmOutput:\nsuccess=False\nfailure_stage='sdf'\n(clean failure, not a crash)"]
+        E --> G["paralia_sdk.ParadigmClient.run_pipeline\n(mesh, case_id) -- one HTTP call"]
+        G --> H{"paradigm batch API reachable?"}
+        H -->|"yes"| I["ParadigmRunResult:\norigin, primary_axis, cap info,\ndr_min/max, debug"]
+        H -->|"no, or pipeline failed"| J["ParadigmRunResult:\nsuccess=False\nfailure_stage=... (e.g. 'adapter')\n(clean failure, not a crash)"]
     end
 
     subgraph Score["4 . Evaluate"]
@@ -93,7 +93,7 @@ parable/
       gaussian_surface_noise.py # apply_gaussian_surface_noise_perturbation: random per-vertex noise
                               #   (non-rigid — ground truth left unchanged)
     runners/
-      paradigm_adapter.py    # the ONLY file that calls into paradigm.api
+      paradigm_adapter.py    # the ONLY file that talks to paradigm (over HTTP, via paralia_sdk)
     evaluation/
       metrics.py             # evaluate_pose_recovery: origin_error_mm, axis_error_degrees
     storage/
@@ -102,8 +102,8 @@ parable/
       README.md              # viewer usage + architecture notes
       server.py              # stdlib server backing `parable viewer` — static files + /api/runs* (local)
     io/
-      api.py                 # FastAPI transport backing the hosted embed — same RunRegistry, gated by a
-                              #   shared secret, reached only through the Website's proxy routes
+      api.py                 # FastAPI transport for the hosted deployment — same RunRegistry as the
+                              #   local devserver, gated by a shared-secret header
 ```
 
 ## Configuration (`config.py::RunConfig`)
@@ -136,7 +136,7 @@ perturbations:
 
 paradigm:
   mode: stub                 # "stub" (fake result, no paradigm dependency) or "api" (the real thing)
-  save_intermediates: true   # ask paradigm.api to write per-case intermediate artifacts (heatmap.json etc.)
+  save_intermediates: true   # ask paradigm to return per-case intermediate artifacts (heatmap.json etc.)
 ```
 
 Each case gets its own `shape_seed`/`pose_seed`/`decimation_seed`/`mesh_discontinuity_seed`/`mesh_duplicate_boundary_seed`/`noise_seed` — one per generation/perturbation stage — all derived from `base_seed` via one `master_rng` in `cli.py::run_config`, drawn in the same fixed order every case, so a full run is reproducible end to end.
@@ -149,18 +149,19 @@ Two real bugs in the original were fixed during porting: an unparenthesized vert
 
 `Mean-Limb.stl`'s raw (unwelded) vertex order is a straight concatenation of the skin surface's triangles followed by the bone surface's — confirmed empirically by comparing vertex counts against the standalone `Mean-Skin.stl`/`Mean-Bones-Full-Size.stl` files. `model.py::reconstruct()` uses this to split one reconstruction pass into both a skin mesh (what parable actually generates cases from — paradigm only ever sees a scan surface, never bone) and a bone mesh (saved as an optional artifact via `save_bone_mesh`, not consumed by anything yet — cheap scaffolding for if/when bone data becomes useful).
 
-OpenLimbTT's vendored data (`Mean-Limb.stl`, `Components16.npy`) is meter-scale, but every mm-labeled perturbation magnitude elsewhere in this repo (`translation.max_abs_mm`, `gaussian_surface_noise.sigma_mm`/`clip_mm`) and evaluation metric (`origin_error_mm`) assumes millimeters — and so does `paradigm`'s own real (non-stub) SDF engine (`paradigm/core/sdf.py`'s `voxel_size`/`pad`/convergence constants are hardcoded mm values). `model.py::reconstruct()` converts once, at the source (`recon = recon * 1000.0`, immediately after the PCA reconstruction, before the skin/bone split), so every downstream consumer inherits correct millimeter-scale coordinates without needing its own conversion.
+OpenLimbTT's vendored data (`Mean-Limb.stl`, `Components16.npy`) is meter-scale, but every mm-labeled perturbation magnitude elsewhere in this repo (`translation.max_abs_mm`, `gaussian_surface_noise.sigma_mm`/`clip_mm`) and evaluation metric (`origin_error_mm`) assumes millimeters — and so does paradigm's own real (non-stub) processing, which is hardcoded to mm-scale internally. `model.py::reconstruct()` converts once, at the source (`recon = recon * 1000.0`, immediately after the PCA reconstruction, before the skin/bone split), so every downstream consumer inherits correct millimeter-scale coordinates without needing its own conversion.
 
 All OpenLimbTT-derived code and vendored data (the STL mean shape, the PCA component matrix, the regression model) live in `generators/openlimbtt/`, sandboxed behind their own `LICENSE` (CC BY-SA 4.0) and `NOTICE.md` — that license applies **only** to that directory, not the rest of this repository. See `generators/openlimbtt/NOTICE.md` for the full attribution and citation.
 
 ## Boundary with paradigm
 
-`parable` imports only from `paradigm.api` — a stable, in-process function-call surface. Never import individual internal algorithm steps directly from `paradigm.core` or `paradigm.io`. (paradigm has a *second* API, `paradigm.io.api` — the FastAPI HTTP transport used by the deployed web viewer; that one is not for parable, and parable never touches it.) `parable/runners/paradigm_adapter.py` is the only file in this codebase that imports `paradigm.api` — every other module goes through it.
+`paradigm` is a separate, proprietary, closed-source service — `parable` never imports its code, only calls its network API through [`paralia_sdk`](https://github.com/kotegc/paralia_sdk)'s `ParadigmClient`. `parable/runners/paradigm_adapter.py` is the only file in this codebase that talks to paradigm at all; every other module is paradigm-agnostic.
 
 ```python
-from paradigm.api import ParadigmInput, run_scan_pipeline
+from paralia_sdk import ParadigmClient
 
-result = run_scan_pipeline(ParadigmInput(mesh_path=case.paths.perturbed_mesh, case_id=case.case_id))
+client = ParadigmClient(base_url=PARADIGM_BATCH_API_URL, internal_secret=API_INTERNAL_SECRET)
+result = client.run_pipeline(mesh, case_id=case.case_id)
 ```
 
 `parable.runners.paradigm_adapter` also supports `mode="stub"` (the config default), a fixed fake result used to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) with no paradigm access at all — not legacy scaffolding, but a deliberate option for anyone who doesn't have (or doesn't want to run) a paradigm batch API instance; `mode="api"` still runs safely without one reachable, since the adapter never raises — every case just lands as `success=False, failure_stage="adapter"` (or whatever stage paradigm itself reports) in the manifest instead of crashing the run.
@@ -290,8 +291,8 @@ count for a sweep is `(enabled perturbations) × Resolution × Replicates` — t
 estimate computes this for you. Every non-invertible perturbation's case also costs a second "baseline"
 invocation for the field-consistency check — except sibling cases sharing the same replicate slot
 (`cli.py::run_sweep`'s `baseline_cache`) reuse an already-computed baseline instead of recomputing it,
-so this roughly washes out rather than doubling cost. With the grid-free `"handrolled"` backend (see
-`paradigm/CLAUDE.md`'s "Architecture: grid-free evaluation", ~6.3-7.6s/invocation), the default 5×3
+so this roughly washes out rather than doubling cost. With the `"handrolled"` backend
+(~6.3-7.6s/invocation), the default 5×3
 settings across all 8 perturbations is 120 cases, roughly **~14 minutes** in `mode="api"` — smaller
 sweeps (fewer perturbations enabled, or a lower Resolution/Replicates) scale down proportionally. Both
 the local devserver and the hosted
@@ -299,24 +300,18 @@ service run every generation (plain or sweep) through one shared, single-worker 
 occupies that worker for its full duration — a queued sweep will hold up anyone else's plain run behind
 it until it finishes.
 
-## Hosted deployment (generate/review from `paralia.io/apps/parable`)
+## Hosted deployment
 
-The Website's `/apps/parable` embed talks to a parable Railway service exactly the way it already talks to paradigm's — see `parable/parable/io/api.py`'s module docstring for the full reasoning (a separate service, not merged into paradigm's, so a long generation never blocks paradigm's live viewer). All the code for this is in place; standing it up needs a few account-level steps only you can do:
+`Dockerfile` and `railway.toml` at this repo's root deploy `io/api.py` (the hosted FastAPI transport) as a standalone service — Root Directory is this repo's own root, no sibling directories or private-repo build context needed, since `paralia_sdk` installs directly from its own public repo during the build. Required environment variables: `API_INTERNAL_SECRET` (shared-secret auth for every request), `ALLOWED_ORIGINS` (CORS allowlist), and optionally `PARABLE_RUNS_DIR` if the container's default temp directory isn't suitable. See `io/api.py`'s module docstring for why this runs as its own service rather than sharing a process with anything else: generation can take many minutes, and a shared single-worker queue would otherwise stall unrelated work behind it.
 
-1. **Add a new Railway service** in the same Railway project paradigm's service already lives in, pointed at this repo, Dockerfile builder. **Root Directory: `06_Code/paralia`** (the parent of both `parable/` and `paradigm/` — not `06_Code/paralia/parable`), **Dockerfile Path: `parable/Dockerfile`**. The wider root directory is required: `parable/Dockerfile` installs `paradigm` by `COPY`ing its source from the build context (see the Dockerfile's own comment) rather than a second `pip install git+https://...` clone of this repo, which fails — `kotegc/Paralia` is private, and that second clone has no credentials of its own inside the build (Railway's own GitHub integration already checked the repo out once, with proper auth; reuse that instead of re-fetching). **Railway auto-discovers `06_Code/paralia/railway.toml`** (note: *not* inside `parable/` — it has to sit at whatever Root Directory is set to) for the Dockerfile-builder/healthcheck settings; if Root Directory is ever changed again, that file needs to move with it, or Railway silently falls back to its own auto-detect builder ("railpack") and fails on a directory holding several unrelated projects.
-2. **Set its environment variables** — reuse the project's existing shared `API_INTERNAL_SECRET` variable (Railway lets you share one variable across multiple services in a project, rather than retyping it) and `ALLOWED_ORIGINS` (same value as paradigm's service, e.g. `https://www.paralia.io`). Optionally set `PARABLE_RUNS_DIR` if the container's default temp directory isn't suitable.
-3. **Deploy it**, then copy its public URL (e.g. `https://parable-api-production.up.railway.app`).
-4. **On the Website (Vercel) side**, add one new environment variable: `PARABLE_API_URL` set to that URL — see `Website/.env.example` for the exact name and a one-line description of each var it depends on.
-5. **Redeploy the Website.** `/apps/parable` should then show the same generate/multi-tab experience as the local devserver, backed by the new service instead of your own machine.
-
-Runs on the hosted service are ephemeral (lost on restart/redeploy, same as paradigm's own uploaded meshes) and shared across every authenticated user — there's no per-user isolation, matching how paradigm's hosted compute already works today. Neither of those is a code limitation to fix later without a product decision first (persistent storage, per-user run scoping) — they were confirmed as the intended v1 behavior when this was designed.
+Runs on the hosted service are ephemeral (lost on restart/redeploy) and shared across every authenticated caller — there's no per-user isolation. Neither is a code limitation to fix casually; both were the intended v1 behavior when this was designed, and changing them (persistent storage, per-user run scoping) is a product decision, not a bug fix.
 
 ## Where this is headed (confirmed next direction)
 
 Generation (both local and hosted), perturbation stages (pose, mesh decimation, mesh discontinuities, duplicate boundaries, gaussian surface noise), the full validation metrics layer, severity sweeps, aggregation, and the multi-tab review viewer (including the severity-curve, defect-similarity, and field-comparison additions) are all built. What was designed and is now implemented, derived from first principles about what `paradigm` can actually be validated against rather than "more metrics of the same shape":
 
 - **Field self-consistency scoring**: `paradigm`'s deviation field (`dR`) has no independently-known correct value for any specimen, real or synthetic — the only ground truth available is comparing the field recovered from a *damaged* scan against the field recovered from the same specimen's own baseline. `cli.py::_run_one_case` does a dual invocation (perturbed mesh, then the post-pose `posed` mesh in-memory) whenever `mode="api"`, and `evaluation/field_metrics.py` computes `dr_accuracy_pct` (percentage of the output grid within tolerance), RMS/max/p95 magnitude, and a spatial breakdown by anatomical position (distal/shaft/proximal).
-- **Three-tier structural outcome, not two**: crash (`success=False`), degraded fallback (`cap_detected=False`, now read from `paradigm.api`'s `ParadigmOutput.metrics` by `runners/paradigm_adapter.py`), and accuracy-scored success. In a well-designed algorithm crashes should be rare; the interesting signal is the accuracy distribution among the cases that *do* return a result, which is what `dr_accuracy_pct` is for.
+- **Three-tier structural outcome, not two**: crash (`success=False`), degraded fallback (`cap_detected=False`, read from `paralia_sdk`'s `ParadigmRunResult.metrics` by `runners/paradigm_adapter.py`), and accuracy-scored success. In a well-designed algorithm crashes should be rare; the interesting signal is the accuracy distribution among the cases that *do* return a result, which is what `dr_accuracy_pct` is for.
 - **Determinism & backend comparison as a reusable capability**: `sdf_backend` (`config.py::ParadigmConfig.sdf_backend`) is a first-class config field threaded through `run_paradigm`, given the confirmed `pysdf` non-determinism finding. It defaults to `"pysdf"` for a plain `RunConfig` run (matching `paradigm`'s own default and keeping ordinary runs fast — the pure-numpy `handrolled` path is ~8 min/invocation without the `numba` extra, a real perf regression when this was briefly the global default); `sweep_config.py::SweepConfig.paradigm` defaults to `"handrolled"` instead, since sweeps are where trustworthy per-severity numbers matter most and the extra cost is worth it there specifically. `evaluation/determinism.py::check_repeat_determinism` runs a sampled repeat invocation (`EvaluationConfig.determinism_check_every_n_cases`) and diffs `dr` grids — confirmed empirically that two `handrolled` runs on identical input are bit-identical. The full `pysdf`-vs-`handrolled` trade study itself is a separate future write-up, not built here.
 - **Defect similarity**: the viewer's headline addition — a UMAP scatter of every case in a run (plain or sweep), positioned by defect-severity similarity, colored on a continuous gradient centered on the accuracy threshold, with a live threshold slider, loading-vector arrows, and descriptive cluster labels. Populated from any run's own recorded cases, not a separately-curated list — see "Defect similarity — the birds-eye view, for any run" above. Shows *where* the algorithm stays valid, not just a mean-error-vs-severity number.
 - **A structured severity-sweep mode and aggregation layer**: `sweep_config.py::SweepConfig`/`expand_sweep` produce a severity-level × seed-count case grid with blocked/paired seeding (same synthetic specimen and perturbation-direction draw reused across severity levels, sharpening the dose-response curve); `evaluation/aggregate.py::write_aggregate` computes per-perturbation mean/SE/pass-rate/threshold-crossing into `runs/<run_id>/aggregate.json`. `RunConfig`'s original random-in-range mode is untouched, still the right tool for exploratory/stress-test runs.
