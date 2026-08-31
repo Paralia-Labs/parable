@@ -18,7 +18,9 @@
 /* ── Button ──────────────────────────────────────────────────────────────── */
 /*
  * Shape = brand (--btn-radius, padding, font-size) — consistent across all
- * button uses within a brand, set by compile.js from the components token file.
+ * button uses within a brand. These come from the compiled component-token
+ * file vendored alongside this one (tokens/brands/compiled/); the upstream
+ * build step that produces it is not part of this repo.
  *
  * Color = use-case — controlled via CSS custom property hooks. Variants set
  * these hooks; app-level CSS can override any of them with a more-specific

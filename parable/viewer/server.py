@@ -51,8 +51,12 @@ from parable.config import RunConfig
 from parable.jobs import RunRegistry
 from parable.sweep_config import SweepConfig
 
-_VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
-_DESIGN_SYSTEM_DIR = _VIEWER_DIR.parents[0] / "design-system"
+# Static assets ship inside the package (declared as package-data in
+# pyproject.toml), so `parable viewer` works from a wheel install and not just
+# from an editable checkout — these used to resolve to the repo root, which
+# doesn't exist once installed.
+_VIEWER_DIR = Path(__file__).resolve().parent / "static"
+_DESIGN_SYSTEM_DIR = _VIEWER_DIR / "design-system"
 
 _CONTENT_TYPES = {
     ".html": "text/html",
