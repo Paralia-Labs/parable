@@ -1,8 +1,19 @@
 """
 Synthetic residual-limb reconstruction, ported from abel-research/OpenLimbTT's
-`Generate Random Synthetic Model.py` (version-2025-07). See NOTICE.md in this
-directory for attribution and license scope (CC BY-SA 4.0 data, applies only
-to this directory).
+`Generate Random Synthetic Model.py` (version-2025-07).
+
+Licensing (see NOTICE.md in this directory for the full picture):
+    This file is distributed under this repository's BSD 2-Clause License.
+    It is adapted from OpenLimbTT's `Generate Random Synthetic Model.py`,
+    which upstream licenses under the MIT License:
+
+        Copyright (c) OpenLimbTT contributors, University of Southampton.
+        Licensed under the MIT License. See abel-research/OpenLimbTT's
+        CODE-LICENSE for the full text.
+
+    The shape-model data this file loads from `data/` is licensed separately
+    under CC BY-SA 4.0 and is NOT covered by the above. No data is embedded
+    in this file.
 
 The original script samples 32 PCA coefficients (skin-only scale) from
 per-mode ranges calibrated during training, runs them through a linear
