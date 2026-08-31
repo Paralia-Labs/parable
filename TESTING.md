@@ -1,6 +1,12 @@
 # Testing gaps
 
-There are no automated tests in this repo yet. This is a map of what's untested and why it matters, for whenever there's time to close the gap — not a todo list to rush.
+CI (`.github/workflows/test.yml`) runs an end-to-end `mode="stub"` smoke test across Python
+3.10/3.11/3.12 and checks that the built wheel ships its package data. That's the floor: it
+catches "the harness doesn't run at all" and "the viewer's assets didn't get packaged," and
+nothing finer.
+
+There is still **no unit test suite**. This is a map of what's untested and why it matters,
+for whenever there's time to close the gap — not a todo list to rush.
 
 ## Highest value first
 
@@ -14,4 +20,4 @@ There are no automated tests in this repo yet. This is a map of what's untested 
 
 - `runners/paradigm_adapter.py`'s `mode="api"` path — needs either a real reachable paradigm batch API or a mocked `paralia_sdk.ParadigmClient`, so it's a bigger lift than the stub-mode path above.
 - The full validation-metrics layer (field self-consistency, determinism checks, severity sweeps, aggregation) — each has real, checkable behavior (see `CLAUDE.md`'s "Validation metrics" section for what's already been manually verified against real output), but wiring up realistic fixtures for these is a larger undertaking than the items above.
-- `viewer/index.html` — pure client-side vanilla JS, currently has zero test coverage of any kind (not even the Python-side pytest convention would apply here — this would need its own JS test setup).
+- `parable/viewer/static/index.html` — pure client-side vanilla JS, currently has zero test coverage of any kind (not even the Python-side pytest convention would apply here — this would need its own JS test setup).

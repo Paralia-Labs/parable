@@ -73,10 +73,12 @@ def _require_internal(x_internal_secret: str = Header(default="")) -> None:
 
 
 # ── CORS ────────────────────────────────────────────────────────────────────
-_origins_raw = os.environ.get(
-    "ALLOWED_ORIGINS",
-    "http://localhost:4321,https://www.paralia.io",
-)
+# No default origins. This is an open-source artifact; baking a specific
+# deployment's customer-facing origin in as the fallback meant every copy of
+# the repo shipped Paralia's allowlist. Deployments set ALLOWED_ORIGINS
+# explicitly (Railway already does), and an unset value allows nothing —
+# fail closed, since every endpoint here is behind a shared secret anyway.
+_origins_raw = os.environ.get("ALLOWED_ORIGINS", "")
 ALLOWED_ORIGINS = [o.strip() for o in _origins_raw.split(",") if o.strip()]
 
 # ── app ─────────────────────────────────────────────────────────────────────

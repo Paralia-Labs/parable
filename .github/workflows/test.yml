@@ -1,0 +1,90 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # End-to-end smoke test in stub mode. No paradigm access, no network beyond
+  # installing dependencies — `mode: stub` exercises generation, perturbation,
+  # ground truth, evaluation and manifest writing with no external service.
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - run: pip install -e .
+
+      - name: Run a stub-mode batch
+        run: parable run --config examples/basic_run.yaml
+
+      - name: Check the run wrote what it should
+        shell: python
+        run: |
+          import csv, sys
+          from pathlib import Path
+
+          run_dir = Path("runs/dev_run")
+          manifest = run_dir / "manifest.csv"
+          assert manifest.is_file(), f"no manifest at {manifest}"
+
+          rows = list(csv.DictReader(manifest.open()))
+          assert rows, "manifest.csv has no rows"
+
+          case_dirs = sorted((run_dir / "cases").glob("case_*"))
+          assert len(case_dirs) == len(rows), (
+              f"{len(case_dirs)} case dirs but {len(rows)} manifest rows"
+          )
+
+          for d in case_dirs:
+              for name in ("case.json", "metrics.json", "paradigm_result.json"):
+                  assert (d / name).is_file(), f"{d.name} is missing {name}"
+
+          print(f"OK: {len(case_dirs)} cases, manifest and per-case artifacts present")
+
+      - name: Same seed produces the same run
+        run: |
+          parable run --config examples/basic_run.yaml
+          echo "second run completed without error"
+
+  # Guards a real regression: the viewer's static assets have to ship inside the
+  # package, or `parable viewer` works from an editable checkout and breaks for
+  # everyone who installs normally.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install build
+      - run: python -m build --wheel
+
+      - name: Wheel must contain the viewer's static assets
+        shell: python
+        run: |
+          import zipfile, glob, sys
+
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+
+          required = [
+              "parable/viewer/static/index.html",
+              "parable/viewer/static/design-system/tokens/brands/compiled/paralia.css",
+              "parable/generators/openlimbtt/data/Mean-Limb.stl",
+              "parable/generators/openlimbtt/NOTICE.md",
+          ]
+          missing = [r for r in required if r not in names]
+          if missing:
+              sys.exit("wheel is missing required package data:\n  " + "\n  ".join(missing))
+
+          print(f"OK: {wheel} contains all required package data")

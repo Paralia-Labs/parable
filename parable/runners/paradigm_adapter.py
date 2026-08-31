@@ -17,7 +17,22 @@ from parable.types import ParadigmResult
 # here; every caller of run_paradigm(mode="api") is expected to have this
 # set, the same way API_INTERNAL_SECRET is expected to be set.
 _PARADIGM_BATCH_API_URL = os.environ.get("PARADIGM_BATCH_API_URL", "http://localhost:8091")
-_client = ParadigmClient(_PARADIGM_BATCH_API_URL)
+
+_client_singleton: Optional[ParadigmClient] = None
+
+
+def _client() -> ParadigmClient:
+    """
+    The process-wide paradigm client, built on first use.
+
+    Constructed lazily rather than at import time: `mode="stub"` never touches
+    paradigm at all, and importing this module shouldn't reach for a service
+    URL that a stub-mode or offline user has no reason to have configured.
+    """
+    global _client_singleton
+    if _client_singleton is None:
+        _client_singleton = ParadigmClient(_PARADIGM_BATCH_API_URL)
+    return _client_singleton
 
 
 def run_paradigm(mesh_path: Optional[Path] = None, mesh: Any = None, case_id: str = "",
@@ -58,7 +73,7 @@ def run_paradigm(mesh_path: Optional[Path] = None, mesh: Any = None, case_id: st
     if mode == "api":
         try:
             resolved_mesh = mesh if mesh is not None else read_mesh(str(mesh_path))
-            result = _client.run_pipeline(
+            result = _client().run_pipeline(
                 resolved_mesh, case_id=case_id, sdf_backend=sdf_backend,
                 include_heatmap=save_intermediates,
             )
