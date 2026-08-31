@@ -9,11 +9,14 @@
   "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js"
 }}
 </script>
-<!-- Brand tokens vendored at design-system/ (this repo's own root) --
-     originally from Paralia's internal design-system tooling, copied in
-     since this repo is a standalone open-source project with no access to
-     that private tooling. Served locally at /design-system/... by this
-     app's own viewer/server.py (see _DESIGN_SYSTEM_DIR there). -->
+<!-- Brand tokens vendored at parable/viewer/static/design-system/ --
+     originally from Paralia's internal design-system tooling, copied in since
+     this repo is a standalone open-source project with no access to that
+     private tooling. They are vendored *output*: the compile.js/JSON build
+     step that generated them lives in that private tooling and is not part of
+     this repo, so edit the compiled CSS directly here (or re-vendor).
+     Served at /design-system/... by this app's own viewer/server.py
+     (see _DESIGN_SYSTEM_DIR there). -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet" />

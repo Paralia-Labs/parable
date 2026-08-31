@@ -12,12 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
+# Install from pyproject.toml's `platform` extra rather than a separate
+# requirements.txt. There used to be two dependency lists that had to be kept
+# in step by hand; now the extra is the single source of truth, and installing
+# the package proper (rather than relying on PYTHONPATH alone) also means the
+# viewer's package-data static assets resolve the same way they do anywhere else.
 COPY . .
+RUN pip install --no-cache-dir ".[platform]"
 
-ENV PYTHONPATH=/app
 EXPOSE 8080
 CMD ["uvicorn", "parable.io.api:app", "--host", "0.0.0.0", "--port", "8080"]
 

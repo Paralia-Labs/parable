@@ -27,9 +27,19 @@ dependencies = [
   "numpy>=1.24",
   "pydantic>=2.0",
   "pyyaml>=6.0",
-  "paralia_sdk @ git+https://github.com/Paralia-Labs/paralia_sdk.git@main",
-  "scikit-learn",
-  "fast-simplification",
+  # Pinned to an exact commit, not @main: a run's reproducibility claim covers
+  # the mesh substrate too, and paralia_sdk.geometry supplies Mesh + STL I/O +
+  # world-Z alignment to every generator and perturbation. Bump deliberately.
+  "paralia_sdk @ git+https://github.com/Paralia-Labs/paralia_sdk.git@3a55a1e87e79d839b3b65aba6e539081b7fce299",
+  # Upper-bounded on purpose. generators/openlimbtt/data/LR.pkl is a pickled
+  # scikit-learn model produced with 1.4.2; loading it under a newer sklearn
+  # already emits InconsistentVersionWarning on the hosted deploy (confirmed
+  # against 1.9.0 — generation still completes, see CLAUDE.md). sklearn treats
+  # cross-version unpickling as best-effort, not guaranteed, so cap the major
+  # version and re-test generation before widening this. LR.pkl is OpenLimbTT's
+  # vendored artifact; re-pickling it is not an option this repo owns.
+  "scikit-learn>=1.4,<2",
+  "fast-simplification>=0.1",
 ]
 
 [project.urls]
@@ -46,6 +56,15 @@ Issues = "https://github.com/Paralia-Labs/parable/issues"
 # a failed install here doesn't block the working generator.
 openlimbtt-full = ["ampscan"]
 
+# Paralia's own hosted deployment (parable/io/api.py, Dockerfile, railway.toml).
+# Not needed to use parable: the hosted API is gated behind a shared secret and
+# exists to serve Paralia's website, so an outside user never runs it. Kept as
+# an extra so `pip install parable` doesn't pull a web framework nobody asked for.
+platform = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.28",
+]
+
 [project.scripts]
 parable = "parable.cli:main"
 
@@ -54,4 +73,12 @@ where = ["."]
 include = ["parable*"]
 
 [tool.setuptools.package-data]
-parable = ["generators/openlimbtt/data/*", "generators/openlimbtt/LICENSE", "generators/openlimbtt/NOTICE.md"]
+parable = [
+    "generators/openlimbtt/data/*",
+    "generators/openlimbtt/LICENSE",
+    "generators/openlimbtt/NOTICE.md",
+    # The viewer's HTML/CSS/JS and vendored design system. These must ship
+    # inside the package — `parable viewer` serves them at runtime, and before
+    # they lived here the console script only worked from an editable install.
+    "viewer/static/**",
+]

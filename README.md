@@ -5,7 +5,7 @@
 <h1 align="center">parable</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-183EFC.svg" alt="License: BSD-2-Clause (see LICENSE — generators/openlimbtt/ is CC BY-SA 4.0)"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-183EFC.svg" alt="License: BSD-2-Clause (see LICENSE — generators/openlimbtt/data/ is CC BY-SA 4.0)"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-183EFC.svg" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/built%20on-OpenLimbTT-183EFC.svg" alt="Built on OpenLimbTT">
 </p>
@@ -69,19 +69,23 @@ Boxes 1–6 are implemented and working today. Box `Fx` (topology defects beyond
 
 ```text
 parable/
-  pyproject.toml
-  requirements.txt           # pip deps for the hosted API's Docker image (mirrors paradigm's own)
+  pyproject.toml             # deps + the `platform` extra used by the Docker image
   Dockerfile                 # hosted API, deployed as its own Railway service (see io/api.py's docstring)
   railway.toml                #   Railway service config for the Dockerfile above
   README.md
+  LICENSE                    # BSD-2-Clause (openlimbtt/data/ is CC BY-SA 4.0 — see NOTICE)
+  NOTICE                     # third-party / separately-licensed material
+  TESTING.md                 # what is untested and why it matters — no test suite yet
+  CLAUDE.md                  # working notes for AI coding agents in this repo
+  assets/
+    paralia-logo.svg         # README header image only (not served by the viewer)
   examples/
     basic_run.yaml
-  viewer/                    # the review viewer app (served by `parable viewer`)
-    index.html               #   3-level UI + tabs per open run + a generate form
   parable/                   # the importable package
     cli.py                   # run_config(): the core generate->perturb->paradigm->evaluate->manifest loop;
                               #   run() (the CLI entrypoint) is a thin wrapper loading a YAML config
     config.py                # pydantic RunConfig — see "Configuration" below
+    sweep_config.py          # pydantic SweepConfig — the severity-sweep schema (`parable sweep`)
     types.py                 # GroundTruth, CasePaths, SyntheticCase, ParadigmResult dataclasses
     math_utils.py            # normalize, random_unit_vector, rotation_matrix, axis_angle_error_degrees
     jobs.py                  # RunRegistry: the one shared job queue/progress/cancel implementation,
@@ -105,15 +109,26 @@ parable/
     runners/
       paradigm_adapter.py    # the ONLY file that talks to paradigm (over HTTP, via paralia_sdk)
     evaluation/
-      metrics.py             # evaluate_pose_recovery: origin_error_mm, axis_error_degrees
+      metrics.py             # evaluate_pose_recovery: origin_error_mm, axis_error_degrees;
+                              #   evaluate_case assembles the full per-case EvaluationResult
+      field_metrics.py       # dr-field self-consistency: dr_rms/max/p95, dr_accuracy_pct (mode=api)
+      determinism.py         # check_repeat_determinism: re-runs a sampled case and diffs the dr grids
+      aggregate.py           # per-severity roll-up across a run: pass rates with Clopper-Pearson
+                              #   bounds, threshold crossings — backs the viewer's sweep curves
     storage/
-      io.py                  # write_json, append_manifest_row
+      io.py                  # write_json, append_manifest_row, write_npy
     viewer/
       README.md              # viewer usage + architecture notes
       server.py              # stdlib server backing `parable viewer` — static files + /api/runs* (local)
+      static/                # everything the viewer serves; ships as package data so `parable viewer`
+                              #   works from a plain `pip install`, not just an editable checkout
+        index.html           #   3-level UI + tabs per open run + a generate form
+        design-system/       #   vendored Paralia brand tokens + components (build output; the
+                              #   tooling that generates it is not in this repo)
     io/
       api.py                 # FastAPI transport for the hosted deployment — same RunRegistry as the
-                              #   local devserver, gated by a shared-secret header
+                              #   local devserver, gated by a shared-secret header. Needs the
+                              #   `platform` extra: pip install -e ".[platform]"
 ```
 
 ## Quick start
@@ -205,10 +220,38 @@ Full write-ups of both, with screenshots and interpretation guidance, live at [p
 
 ## Hosted deployment
 
-`Dockerfile` and `railway.toml` at this repo's root deploy `io/api.py` (the hosted FastAPI transport) as a standalone service — Root Directory is this repo's own root, since `paralia_sdk` installs directly from its own public repo during the build. Required environment variables: `API_INTERNAL_SECRET`, `ALLOWED_ORIGINS`, and optionally `PARABLE_RUNS_DIR`. Runs on the hosted service are ephemeral (lost on restart/redeploy) and shared across every authenticated caller by design — see `io/api.py`'s module docstring.
+**This section is Paralia's own deployment, not something you need to use `parable`.** The
+hosted API exists so Paralia's website can drive runs server-side; every endpoint but
+`/health` sits behind a shared secret, so it is not a public service. It lives here because
+it is a thin transport over the same `RunRegistry` as the local viewer — but it is optional,
+and its web dependencies are behind an extra:
+
+```bash
+pip install -e ".[platform]"
+```
+
+`Dockerfile` and `railway.toml` at this repo's root deploy `io/api.py` (the hosted FastAPI transport) as a standalone service — Root Directory is this repo's own root, since `paralia_sdk` installs directly from its own public repo during the build. Required environment variables: `API_INTERNAL_SECRET`, `ALLOWED_ORIGINS` (no default — unset allows no browser origin), and optionally `PARABLE_RUNS_DIR`. Runs on the hosted service are ephemeral (lost on restart/redeploy) and shared across every authenticated caller by design — see `io/api.py`'s module docstring.
 
 ## Open source & licensing
 
-`parable` is BSD-2-Clause, **except** `generators/openlimbtt/`, which is CC BY-SA 4.0 (vendored data + a ported reconstruction algorithm from [OpenLimbTT](https://github.com/abel-research/OpenLimbTT) — see `generators/openlimbtt/LICENSE` and `NOTICE.md`). This is the one open-source piece of the Paralia platform today, and it's open specifically because of that embedded dependency: rather than build around OpenLimbTT's license, the whole tool was open-sourced — which doubles as a standalone resource for researchers who want to generate and evaluate large synthetic transtibial-limb datasets, independent of `paradigm`.
+`parable` is BSD-2-Clause, **except `parable/generators/openlimbtt/data/`** — the three
+vendored shape-model files from [OpenLimbTT](https://github.com/abel-research/OpenLimbTT) —
+which is CC BY-SA 4.0. The ported reconstruction code beside it (`openlimbtt/model.py`) is
+BSD-2-Clause like the rest of the repo, retaining upstream's MIT notice; upstream
+dual-licenses its code and data this way and we follow the same split. See
+[`NOTICE`](NOTICE) at the root, and `parable/generators/openlimbtt/NOTICE.md` for
+attribution and the ShareAlike details.
 
-Development setup, testing, and contribution guidelines: see `TESTING.md`. Deeper technical write-ups — the OpenLimbTT port's implementation details, in-memory perturbation performance, and the full "where this is headed" roadmap — live at [paralia.io/docs/parable](https://www.paralia.io/docs/parable) rather than here, to keep this README focused on getting you running.
+One obligation worth reading before you redistribute anything: ShareAlike attaches to
+adaptations of the licensed *data*, and **synthetic meshes generated from the shape model
+are plausibly adaptations** — so publishing a generated dataset likely carries attribution
+and ShareAlike terms. Using `parable` to run your own study doesn't; publishing its output
+might. `NOTICE.md` covers this properly.
+
+This is the one open-source piece of the Paralia platform today, and it's open specifically
+because of that embedded dependency: rather than build around OpenLimbTT's license, the
+whole tool was open-sourced — which doubles as a standalone resource for researchers who
+want to generate and evaluate large synthetic transtibial-limb datasets, independent of
+`paradigm`.
+
+Contributing — dev setup, how to add a perturbation or a runner, what to check before a PR: see [`CONTRIBUTING.md`](CONTRIBUTING.md). What isn't tested yet and why it matters: [`TESTING.md`](TESTING.md). Deeper technical write-ups — the OpenLimbTT port's implementation details, in-memory perturbation performance, and the full "where this is headed" roadmap — live at [paralia.io/docs/parable](https://www.paralia.io/docs/parable) rather than here, to keep this README focused on getting you running.

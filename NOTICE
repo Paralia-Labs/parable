@@ -1,0 +1,39 @@
+parable
+Copyright (c) 2026, kotegc
+
+This product is licensed under the BSD 2-Clause License. See LICENSE for the
+full text.
+
+--------------------------------------------------------------------------
+Third-party and separately-licensed material
+--------------------------------------------------------------------------
+
+parable/generators/openlimbtt/data/
+    Vendored data files from abel-research/OpenLimbTT (version-2025-07):
+    Mean-Limb.stl, Components16.npy, and LR.pkl.
+
+    Licensed under Creative Commons Attribution-ShareAlike 4.0 International
+    (CC BY-SA 4.0), NOT the BSD 2-Clause License above. The full license text
+    is at parable/generators/openlimbtt/LICENSE.
+
+    ShareAlike applies to adaptations of this material. Note in particular
+    that synthetic meshes generated from this shape model are plausibly
+    adapted material: redistributing them may carry attribution and
+    ShareAlike obligations. See parable/generators/openlimbtt/NOTICE.md for
+    attribution requirements and the full discussion.
+
+parable/generators/openlimbtt/model.py
+    Reconstruction logic adapted from OpenLimbTT's
+    `Generate Random Synthetic Model.py`, which upstream licenses under MIT.
+    Redistributed here under this project's BSD 2-Clause License, with the
+    upstream MIT notice retained in the file header as MIT requires.
+
+Attribution for the above:
+
+    OpenLimbTT statistical shape model, version-2025-07, by Fiona Sunderland
+    et al., University of Southampton.
+    https://github.com/abel-research/OpenLimbTT
+
+    Sunderland, F. et al. (2025). A statistical shape model of the residuum
+    for prosthetic socket design. Data-Centric Engineering.
+    DOI: 10.1017/dce.2025.10019

@@ -19,7 +19,7 @@ the hosted API (`parable/parable/io/api.py`), so generation behaves identically
 whether you're running locally or through the hosted embed. Everything else —
 CSV parsing, filtering, sorting, thumbnail rendering, the 3D case view, the tab
 bar, the generate form — is client-side vanilla JS + Three.js in
-`viewer/index.html`, no build step. A `createBackendClient()` seam in that file
+`static/index.html` (beside this file), no build step. A `createBackendClient()` seam in it
 is the only thing that differs between local and hosted mode (which URLs it
 fetches); everything else is shared.
 
