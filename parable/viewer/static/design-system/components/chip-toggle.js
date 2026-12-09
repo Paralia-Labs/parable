@@ -1,29 +1,9 @@
 /**
- * chip-toggle — binary toggle button web component
+ * Custom element `<chip-toggle>`: a binary toggle button.
  *
- * Markup:
- *   <chip-toggle data-key="wire" data-on>wireframe</chip-toggle>
- *
- * Attributes:
- *   data-key   string   Identifier passed in the event detail
- *   data-on    boolean  Present = initially active; absent = initially off
- *
- * Events (bubble):
- *   chip-toggle  →  detail: { key: string, on: boolean }
- *
- * Property:
- *   .on  →  current boolean state
- *
- * Method:
- *   .setOn(bool)  →  set state programmatically (e.g. restoring saved state
- *   when switching between several independent instances of the same UI).
- *   Does NOT dispatch a chip-toggle event — this is reflecting already-known
- *   state into the control, not a user action, so it shouldn't re-trigger
- *   whatever side effect the event normally causes.
- *
- * Theming: reads CSS vars --chip-radius, --chip-font-size, --chip-padding-x/y,
- * --color-rule, --color-muted, --color-accent. All have fallbacks; brand tokens
- * are optional.
+ * Attributes: `data-key` (event identifier), `data-on` (initially active).
+ * Fires bubbling `chip-toggle` with `detail: { key, on }` on user toggle.
+ * `setOn(on)` sets the state without firing the event.
  */
 class ChipToggle extends HTMLElement {
   connectedCallback() {
@@ -52,6 +32,10 @@ class ChipToggle extends HTMLElement {
 
   get on() { return this._on; }
 
+  /**
+   * Sets the state without firing `chip-toggle`.
+   * @param {boolean} on - New state.
+   */
   setOn(on) {
     this._on = !!on;
     this.classList.toggle('on', this._on);

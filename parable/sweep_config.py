@@ -1,3 +1,5 @@
+"""Severity sweep configuration and its expansion into cases."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,36 +8,46 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
-from parable.config import EvaluationConfig, ParadigmConfig, PerturbationConfig, RunConfig, ShapeConfig
+from parable.config import (
+    EvaluationConfig,
+    ParadigmConfig,
+    PerturbationConfig,
+    RunConfig,
+    ShapeConfig,
+)
 
-# Sweepable perturbation name -> (PerturbationConfig leaf attr, min field or
-# None, max/single field). `min field = None` means the perturbation's
-# severity drives a single scalar config field (mesh_discontinuity/
-# mesh_duplicate_boundary's max_length_mm) rather than a min==max pair.
+# Sweep name -> (PerturbationConfig attribute, min field or None, max field).
+# A None min field means the level sets one scalar field.
 PERTURBATION_FIELD_MAP: dict[str, tuple[str, str | None, str]] = {
-    "rotation":                      ("rotation", "min_degrees", "max_degrees"),
-    "translation":                   ("translation", "min_abs_mm", "max_abs_mm"),
-    "mesh_decimation":               ("mesh_decimation", "min_reduction", "max_reduction"),
-    "mesh_discontinuity_count":      ("mesh_discontinuity", "min_count", "max_count"),
-    "mesh_discontinuity_length":     ("mesh_discontinuity", None, "max_length_mm"),
-    "mesh_duplicate_boundary_count":  ("mesh_duplicate_boundary", "min_count", "max_count"),
+    "rotation": ("rotation", "min_degrees", "max_degrees"),
+    "translation": ("translation", "min_abs_mm", "max_abs_mm"),
+    "mesh_decimation": ("mesh_decimation", "min_reduction", "max_reduction"),
+    "mesh_discontinuity_count": ("mesh_discontinuity", "min_count", "max_count"),
+    "mesh_discontinuity_length": ("mesh_discontinuity", None, "max_length_mm"),
+    "mesh_duplicate_boundary_count": ("mesh_duplicate_boundary", "min_count", "max_count"),
     "mesh_duplicate_boundary_length": ("mesh_duplicate_boundary", None, "max_length_mm"),
-    "gaussian_surface_noise":        ("gaussian_surface_noise", "min_sigma_mm", "max_sigma_mm"),
+    "gaussian_surface_noise": ("gaussian_surface_noise", "min_sigma_mm", "max_sigma_mm"),
 }
 
 
 class SeveritySweep(BaseModel):
+    """Levels of one perturbation's severity, each run with several seeds.
+
+    Attributes:
+        enabled: Whether to include this sweep.
+        levels: Severity values.
+        seeds_per_level: Replicates per level.
+        fixed_params: Other fields of the same perturbation, held constant.
+    """
+
     enabled: bool = False
     levels: list[float] = Field(default_factory=list)
     seeds_per_level: int = 5
-    # secondary knobs on the SAME leaf config, held constant across every
-    # level of this marginal sweep -- e.g. {"max_length_mm": 10.0} when the
-    # primary axis is mesh_discontinuity_count, or {"min_count": 1, "max_count": 1}
-    # when the primary axis is mesh_discontinuity_length.
     fixed_params: dict[str, float | int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self):
+        """Validates levels and replicate count."""
         if self.enabled and not self.levels:
             raise ValueError("levels required when enabled")
         if self.seeds_per_level < 1:
@@ -44,31 +56,28 @@ class SeveritySweep(BaseModel):
 
 
 class SweepConfig(BaseModel):
+    """One sweep run: each enabled perturbation varied alone across its levels.
+
+    The paradigm SDF backend defaults to "handrolled".
+
+    Attributes:
+        pass_threshold_pct: dr_accuracy_pct cutoff for threshold crossing in the aggregate.
+    """
+
     run_id: str = "sweep_run"
     output_root: Path = Path("runs")
     base_seed: int = 12345
     shape: ShapeConfig = Field(default_factory=ShapeConfig)
-    # Deliberately NOT ParadigmConfig()'s own default (sdf_backend="pysdf") --
-    # sweeps are where trustworthy, backend-noise-free per-severity numbers
-    # matter most, and the run is already a deliberate, larger batch job, so
-    # the extra cost of the deterministic "handrolled" backend is worth it
-    # here specifically (unlike a plain RunConfig run, which stays on the
-    # fast default). Override explicitly in a SweepConfig YAML if a
-    # particular sweep needs the fast backend instead.
-    paradigm: ParadigmConfig = Field(default_factory=lambda: ParadigmConfig(sdf_backend="handrolled"))
+    paradigm: ParadigmConfig = Field(
+        default_factory=lambda: ParadigmConfig(sdf_backend="handrolled")
+    )
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     perturbations: dict[str, SeveritySweep] = Field(default_factory=dict)
-    # The pass/fail cutoff for dr_accuracy_pct (% of the output grid within
-    # tolerance of ground truth) used by write_aggregate's threshold_crossing
-    # computation for every non-invertible defect perturbation.
-    # Rotation/translation keep their own axis_error_degrees/origin_error_mm
-    # thresholds at aggregate.py's built-in defaults -- this field only
-    # overrides the one metric the viewer's Generate form exposes as a
-    # single, user-facing "pass threshold" slider.
     pass_threshold_pct: float = 90.0
 
     @model_validator(mode="after")
     def _check_perturbation_keys(self):
+        """Validates perturbation names and the pass threshold."""
         for perturbation in self.perturbations:
             if perturbation not in PERTURBATION_FIELD_MAP:
                 raise ValueError(f"unknown perturbation {perturbation!r}")
@@ -79,19 +88,34 @@ class SweepConfig(BaseModel):
 
 @dataclass
 class SweepCase:
+    """One case of a sweep.
+
+    Attributes:
+        case_id: Case identifier.
+        seed_index: Replicate slot; equal slots share seeds across levels.
+        sweep_perturbation: Name of the varied perturbation.
+        run_config: Configuration of this case.
+    """
+
     case_id: str
     seed_index: int
-    sweep_perturbation: str      # which perturbation this case's severity varies
-    run_config: RunConfig = None  # only .shape/.perturbations/.paradigm consumed by _run_one_case
+    sweep_perturbation: str
+    run_config: RunConfig = None
 
 
-def _leaf_config_with_level(sweep: SweepConfig, perturbation: str, level: float,
-                            fixed_params: dict[str, float | int]):
-    """Builds the PerturbationConfig for a marginal sweep case: every
-    perturbation disabled except `perturbation`, whose primary field(s) are
-    pinned to `level` (min==max, or the single scalar field, per
-    PERTURBATION_FIELD_MAP) with any secondary knobs from fixed_params
-    applied on top."""
+def _leaf_config_with_level(
+    perturbation: str, level: float, fixed_params: dict[str, float | int]
+) -> PerturbationConfig:
+    """Builds perturbations with only `perturbation` enabled, set to `level`.
+
+    Args:
+        perturbation: Sweep name from PERTURBATION_FIELD_MAP.
+        level: Severity value.
+        fixed_params: Other fields of the same perturbation.
+
+    Returns:
+        The perturbation configuration.
+    """
     leaf_attr, min_field, max_field = PERTURBATION_FIELD_MAP[perturbation]
     base_perturbations = PerturbationConfig()
     leaf = getattr(base_perturbations, leaf_attr)
@@ -106,78 +130,77 @@ def _leaf_config_with_level(sweep: SweepConfig, perturbation: str, level: float,
     leaf = leaf.model_copy(update=update)
 
     disabled_kwargs = {}
-    for other_perturbation, (other_attr, _, _) in PERTURBATION_FIELD_MAP.items():
+    for other_attr, _, _ in PERTURBATION_FIELD_MAP.values():
         if other_attr == leaf_attr:
             continue
-        disabled_kwargs.setdefault(other_attr, getattr(base_perturbations, other_attr).model_copy(update={"enabled": False}))
+        disabled_kwargs.setdefault(
+            other_attr,
+            getattr(base_perturbations, other_attr).model_copy(update={"enabled": False}),
+        )
     disabled_kwargs[leaf_attr] = leaf
     return PerturbationConfig(**disabled_kwargs)
 
 
 def _seeds_for_slot(base_seed: int, seed_index: int) -> dict[str, int]:
-    """One deterministic 7-tuple of stage seeds per sweep "slot" seed_index,
-    independent of perturbation/level -- SeedSequence([base_seed,
-    seed_index]) rather than a single continuing master_rng, so adding a new
-    perturbation later doesn't reshuffle every subsequent case's seeds.
+    """Derives stage seeds for a replicate slot from SeedSequence([base_seed, seed_index]).
 
-    This is a blocked/paired seeding design: every perturbation's marginal
-    sweep, and every severity level within one perturbation, gets the SAME
-    base synthetic limb (shape_seed) and the SAME perturbation-direction
-    draws at a given seed_index -- only the swept perturbation's magnitude
-    changes across levels. rng.normal(scale=sigma) = sigma *
-    standard_normal_draw, and the standard-normal draw sequence from a fixed
-    seed is identical regardless of the requested scale, so reusing
-    noise_seed across severity levels gives a perfectly-scaled noise field
-    (level 2 = 2x level 1 pointwise), not a coincidentally-different random
-    pattern -- this sharply cuts variance in the resulting severity curve
-    vs. independently reseeding every case.
+    All levels and perturbations share seeds at the same slot, so only the
+    swept magnitude differs between their cases.
+
+    Args:
+        base_seed: Sweep base seed.
+        seed_index: Replicate slot.
+
+    Returns:
+        Seed per stage, keyed "<stage>_seed".
     """
-    ss = np.random.SeedSequence([base_seed, seed_index])
-    rng = np.random.default_rng(ss)
-    names = ["shape", "pose", "noise", "decimation", "mesh_discontinuity", "mesh_duplicate_boundary"]
-    return {f"{n}_seed": int(rng.integers(0, 2**31 - 1)) for n in names}
+    rng = np.random.default_rng(np.random.SeedSequence([base_seed, seed_index]))
+    stages = [
+        "shape",
+        "pose",
+        "noise",
+        "decimation",
+        "mesh_discontinuity",
+        "mesh_duplicate_boundary",
+    ]
+    return {f"{stage}_seed": int(rng.integers(0, 2**31 - 1)) for stage in stages}
 
 
 def expand_sweep(sweep: SweepConfig) -> list[SweepCase]:
-    """Expands a SweepConfig into the full ordered list of marginal-sweep
-    cases: one perturbation varied at a time, every level x seed combination.
-    Sequential case_ids continue the existing case_NNNNNN scheme -- no new
-    directory layout; tagging lives in SweepCase.sweep_perturbation, surfaced
-    as a manifest column by run_sweep. Each case's own recorded severities
-    (rotation_degrees, translation_mm, etc.) are read back from its manifest
-    row directly by evaluation/aggregate.py -- there's no separate severities
-    side-channel to keep in sync.
+    """Lists every case of a sweep: each enabled perturbation, level, and replicate.
+
+    Args:
+        sweep: The sweep.
+
+    Returns:
+        Cases with sequential IDs case_000001, case_000002, ...
     """
     cases: list[SweepCase] = []
-    case_num = 1
+    case_number = 1
 
     for perturbation, spec in sweep.perturbations.items():
         if not spec.enabled:
             continue
         for level in spec.levels:
-            # seed_index = the replicate slot itself (0..seeds_per_level-1),
-            # NOT a running total -- this is what actually makes blocked/
-            # paired seeding happen: _seeds_for_slot(base_seed, seed_index)
-            # is a pure function, so reusing the same seed_index across every
-            # level of this perturbation (and across every other
-            # perturbation's sweep too, at the same replicate slot) gives
-            # them the identical shape_seed/pose_seed/noise_seed/etc. A
-            # previous version incremented a global counter here instead, so
-            # no two cases ever actually shared a seed -- see CLAUDE.md's
-            # "Sweep cost" section for what that broke (both the intended
-            # variance reduction and the baseline-invocation memoization
-            # this enables in cli.py::run_sweep).
             for replicate in range(spec.seeds_per_level):
-                perturbations = _leaf_config_with_level(sweep, perturbation, level, spec.fixed_params)
-                run_cfg = RunConfig(
-                    run_id=sweep.run_id, output_root=sweep.output_root, base_seed=sweep.base_seed,
-                    shape=sweep.shape, perturbations=perturbations, paradigm=sweep.paradigm,
+                perturbations = _leaf_config_with_level(perturbation, level, spec.fixed_params)
+                run_config = RunConfig(
+                    run_id=sweep.run_id,
+                    output_root=sweep.output_root,
+                    base_seed=sweep.base_seed,
+                    shape=sweep.shape,
+                    perturbations=perturbations,
+                    paradigm=sweep.paradigm,
                     evaluation=sweep.evaluation,
                 )
-                cases.append(SweepCase(
-                    case_id=f"case_{case_num:06d}", seed_index=replicate,
-                    sweep_perturbation=perturbation, run_config=run_cfg,
-                ))
-                case_num += 1
+                cases.append(
+                    SweepCase(
+                        case_id=f"case_{case_number:06d}",
+                        seed_index=replicate,
+                        sweep_perturbation=perturbation,
+                        run_config=run_config,
+                    )
+                )
+                case_number += 1
 
     return cases

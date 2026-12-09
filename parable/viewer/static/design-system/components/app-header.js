@@ -1,24 +1,8 @@
 /**
- * app-header — brand/title block for viewer app left rails
+ * Custom element `<app-header>` that renders a viewer's logo, title, and subtitle.
  *
- * Markup:
- *   <app-header app-title="para.digm" app-subtitle="workbench"
- *     logo-src="public/Paradigm_Icon.svg"></app-header>
- *
- * Attributes:
- *   app-title     string  Rendered in <h1>. Required.
- *   app-subtitle  string  Rendered in <span class="tag">. Optional.
- *   logo-src      string  <img> src. Optional — omit to render no logo.
- *
- * Renders (light DOM, replaces its own children): a logo <img> (if
- * logo-src given), an <h1> with the title, and a <span class="tag"> with
- * the subtitle. The element itself carries class="brand" so existing
- * .brand / .brand h1 / .brand .tag CSS (see app-chrome.css) applies with
- * no selector changes.
- *
- * Theming: reads --font-display-2 (title font), --color-ink-faint (tag
- * color), --color-accent (title color in light mode, via body.light
- * app-header h1).
+ * Attributes: `app-title` (required), `app-subtitle`, `logo-src`.
+ * Adds class `brand` to itself, so `app-chrome.css` brand styles apply.
  */
 class AppHeader extends HTMLElement {
   connectedCallback() {

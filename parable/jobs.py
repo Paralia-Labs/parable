@@ -1,22 +1,7 @@
-"""
-RunRegistry — an in-memory job queue + run listing shared by the local
-devserver (`viewer/server.py`) and the hosted API (`io/api.py`). Both just
-need "list existing runs", "start a new one and track its progress",
-"cancel", "delete" — this is the one place that logic lives, so neither
-transport reimplements it.
+"""In-memory job queue and run listing shared by the local viewer server and the hosted API.
 
-Ephemeral by design (matches paradigm's own hosted `_uploads` dict
-precedent): job state lives in memory only, cleared on process restart.
-Already-finished runs are still discoverable from disk (`output_root`'s
-subdirectories) even after a restart wipes the in-memory job history — they
-just report as "done" by default, since there's no on-disk marker of a
-terminal status beyond "does manifest.csv exist" (accepted trade-off of
-staying ephemeral rather than adding a status file).
-
-Only one generation runs at a time — `enqueue()` pushes onto a queue.Queue
-a single background worker thread drains, so concurrent requests wait their
-turn rather than erroring or running concurrently (mirrors paradigm's single
-global `asyncio.Lock()` compute-serialization).
+Job state is lost on restart. Finished runs are listed from disk as "done".
+One worker thread runs one job at a time.
 """
 
 from __future__ import annotations
@@ -27,35 +12,41 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from parable.cli import run_config, run_sweep
 from parable.config import RunConfig
+from parable.pipeline import run_config, run_sweep
 from parable.sweep_config import SweepConfig, expand_sweep
 
 TERMINAL_STATUSES = {"done", "failed", "canceled"}
 
 
 class RunRegistry:
+    """Queue, progress, cancellation, and deletion of runs under one output directory."""
+
     def __init__(self, output_root: Path):
+        """Starts the worker thread.
+
+        Args:
+            output_root: Directory holding one subdirectory per run.
+        """
         self.output_root = Path(output_root)
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._stopped_events: dict[str, threading.Event] = {}
-        self._queue: "queue.Queue[RunConfig | SweepConfig]" = queue.Queue()
+        self._queue: queue.Queue[RunConfig | SweepConfig] = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
-    # ── run listing ─────────────────────────────────────────────────────
-
     def _read_disk_run_summary(self, run_dir: Path) -> dict[str, Any]:
+        """Builds a "done" status entry from a run directory's files."""
         run_meta: dict[str, Any] = {}
         meta_path = run_dir / "run_meta.json"
         if meta_path.is_file():
             run_meta = json.loads(meta_path.read_text(encoding="utf-8"))
         with (run_dir / "manifest.csv").open(encoding="utf-8") as f:
-            completed = max(0, sum(1 for _ in f) - 1)  # minus header row
+            completed = max(0, sum(1 for _ in f) - 1)
         return {
             "run_id": run_dir.name,
             "status": "done",
@@ -68,29 +59,47 @@ class RunRegistry:
         }
 
     def list_runs(self) -> list[dict[str, Any]]:
+        """Lists runs on disk and in the queue, oldest first.
+
+        Returns:
+            One status dict per run. Unreadable run directories are skipped.
+        """
         runs: dict[str, dict[str, Any]] = {}
         if self.output_root.is_dir():
-            for d in self.output_root.iterdir():
-                if d.is_dir() and (d / "manifest.csv").is_file():
+            for run_dir in self.output_root.iterdir():
+                if run_dir.is_dir() and (run_dir / "manifest.csv").is_file():
                     try:
-                        runs[d.name] = self._read_disk_run_summary(d)
+                        runs[run_dir.name] = self._read_disk_run_summary(run_dir)
                     except (OSError, json.JSONDecodeError):
-                        continue  # skip a dir mid-write or corrupted, rather than 500 the whole list
+                        continue
         with self._lock:
             for run_id, job in self._jobs.items():
                 entry = runs.get(run_id, {"run_id": run_id, "created_at": job["created_at"]})
-                entry.update({
-                    "status": job["status"],
-                    "completed": job["completed"],
-                    "total": job["total"],
-                    "current_case": job["current_case"],
-                    "error": job["error"],
-                    "paradigm_mode": job.get("paradigm_mode"),
-                })
+                entry.update(
+                    {
+                        "status": job["status"],
+                        "completed": job["completed"],
+                        "total": job["total"],
+                        "current_case": job["current_case"],
+                        "error": job["error"],
+                        "paradigm_mode": job.get("paradigm_mode"),
+                    }
+                )
                 runs[run_id] = entry
-        return sorted(runs.values(), key=lambda r: r.get("created_at", 0))
+        return sorted(runs.values(), key=lambda run: run.get("created_at", 0))
 
     def status(self, run_id: str) -> dict[str, Any]:
+        """Returns the status of one run.
+
+        Args:
+            run_id: Run identifier.
+
+        Returns:
+            The status dict.
+
+        Raises:
+            KeyError: If the run is neither queued nor on disk.
+        """
         with self._lock:
             if run_id in self._jobs:
                 return {"run_id": run_id, **self._jobs[run_id]}
@@ -99,11 +108,20 @@ class RunRegistry:
             return self._read_disk_run_summary(run_dir)
         raise KeyError(run_id)
 
-    # ── job control ─────────────────────────────────────────────────────
+    def enqueue(self, config: RunConfig | SweepConfig) -> str:
+        """Queues a run or sweep.
 
-    def enqueue(self, cfg: RunConfig | SweepConfig) -> str:
-        run_id = cfg.run_id
-        total = len(expand_sweep(cfg)) if isinstance(cfg, SweepConfig) else cfg.num_cases
+        Args:
+            config: Run or sweep configuration.
+
+        Returns:
+            The run identifier.
+
+        Raises:
+            ValueError: If the run identifier is already queued or running.
+        """
+        run_id = config.run_id
+        total = len(expand_sweep(config)) if isinstance(config, SweepConfig) else config.num_cases
         with self._lock:
             existing = self._jobs.get(run_id)
             if existing is not None and existing["status"] not in TERMINAL_STATUSES:
@@ -114,15 +132,23 @@ class RunRegistry:
                 "total": total,
                 "current_case": None,
                 "error": None,
-                "paradigm_mode": cfg.paradigm.mode,
+                "paradigm_mode": config.paradigm.mode,
                 "created_at": time.time(),
             }
             self._cancel_events[run_id] = threading.Event()
             self._stopped_events[run_id] = threading.Event()
-        self._queue.put(cfg)
+        self._queue.put(config)
         return run_id
 
     def cancel(self, run_id: str) -> None:
+        """Cancels a queued run, or stops a running one before its next case.
+
+        Args:
+            run_id: Run identifier.
+
+        Raises:
+            KeyError: If the run is not in the queue.
+        """
         with self._lock:
             job = self._jobs.get(run_id)
             if job is None:
@@ -134,6 +160,14 @@ class RunRegistry:
             event.set()
 
     def delete(self, run_id: str) -> None:
+        """Cancels a run and removes its directory.
+
+        A running job finishes its current case first; the wait is bounded at
+        15 s, after which the directory is removed regardless.
+
+        Args:
+            run_id: Run identifier.
+        """
         with self._lock:
             job = self._jobs.pop(run_id, None)
             cancel_event = self._cancel_events.pop(run_id, None)
@@ -141,13 +175,6 @@ class RunRegistry:
         if cancel_event is not None:
             cancel_event.set()
         if job is not None and job["status"] == "running" and stopped_event is not None:
-            # should_cancel() is only checked *between* cases, not mid-case —
-            # without waiting here, the worker can keep writing into a
-            # directory we're about to remove, resurrecting a corrupt
-            # partial run after "delete" already reported success. Bounded:
-            # if a single case is still running past this timeout (e.g. a
-            # slow mode="api" case), proceed anyway rather than blocking the
-            # request indefinitely — best-effort, not a hard guarantee.
             stopped_event.wait(timeout=15.0)
         run_dir = self.output_root / run_id
         if not run_dir.is_dir():
@@ -155,55 +182,48 @@ class RunRegistry:
         try:
             shutil.rmtree(run_dir)
         except OSError:
-            # Last-resort defense for whatever the wait above didn't catch
-            # (e.g. a Windows file lock during local dev — POSIX is more
-            # permissive about unlinking open files). Retry once, then give
-            # up quietly rather than raising — the run is unreachable via
-            # the registry either way now, so a stray directory left behind
-            # isn't user-visible.
+            # Retry once for transient Windows file locks.
             time.sleep(0.5)
             try:
                 shutil.rmtree(run_dir)
             except OSError:
                 pass
 
-    # ── worker ──────────────────────────────────────────────────────────
-
     def _worker_loop(self) -> None:
+        """Runs queued jobs in order, recording progress and final status."""
         while True:
-            cfg = self._queue.get()
-            run_id = cfg.run_id
+            config = self._queue.get()
+            run_id = config.run_id
             with self._lock:
                 job = self._jobs.get(run_id)
                 cancel_event = self._cancel_events.get(run_id)
                 stopped_event = self._stopped_events.get(run_id)
                 if job is None or job["status"] != "queued" or cancel_event is None:
-                    continue  # canceled/deleted before the worker got to it
+                    continue
                 job["status"] = "running"
 
-            def on_progress(done: int, total: int, case_id: str, _run_id=run_id) -> None:
+            def on_progress(completed: int, total: int, case_id: str, _run_id=run_id) -> None:
                 with self._lock:
-                    j = self._jobs.get(_run_id)
-                    if j is not None:
-                        j["completed"] = done
-                        j["current_case"] = case_id
+                    progressing_job = self._jobs.get(_run_id)
+                    if progressing_job is not None:
+                        progressing_job["completed"] = completed
+                        progressing_job["current_case"] = case_id
 
             try:
                 try:
-                    runner = run_sweep if isinstance(cfg, SweepConfig) else run_config
-                    runner(cfg, on_progress=on_progress, should_cancel=cancel_event.is_set)
+                    runner = run_sweep if isinstance(config, SweepConfig) else run_config
+                    runner(config, on_progress=on_progress, should_cancel=cancel_event.is_set)
                     with self._lock:
                         job = self._jobs.get(run_id)
                         if job is not None:
                             job["status"] = "canceled" if cancel_event.is_set() else "done"
-                except Exception as exc:
+                except Exception as e:
                     with self._lock:
                         job = self._jobs.get(run_id)
                         if job is not None:
                             job["status"] = "failed"
-                            job["error"] = str(exc)
+                            job["error"] = str(e)
             finally:
-                # Always signal, even if the job was deleted mid-run (job is
-                # None above) — delete() may be blocked on this exact event.
+                # delete() may be waiting on this event even after removing the job.
                 if stopped_event is not None:
                     stopped_event.set()

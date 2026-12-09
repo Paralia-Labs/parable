@@ -1,37 +1,55 @@
+"""Per-case scoring: pose recovery and assembly of the evaluation result."""
+
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+
 from parable.math_utils import axis_angle_error_degrees
 from parable.types import EvaluationResult, GroundTruth, ParadigmResult
 
 
-def distance_mm(a, b) -> float:
-    return math.sqrt(sum((float(x) - float(y)) ** 2 for x, y in zip(a, b)))
+def distance_mm(first_point: Sequence[float], second_point: Sequence[float]) -> float:
+    """Returns the Euclidean distance between two points."""
+    return math.sqrt(
+        sum(
+            (float(first) - float(second)) ** 2
+            for first, second in zip(first_point, second_point, strict=True)
+        )
+    )
 
 
-def evaluate_pose_recovery(gt: GroundTruth, result: ParadigmResult) -> dict:
-    metrics = {
+def evaluate_pose_recovery(ground_truth: GroundTruth, result: ParadigmResult) -> dict:
+    """Scores the recovered origin and axis against the perturbed ground truth.
+
+    Args:
+        ground_truth: Known origin and axis after perturbation.
+        result: Paradigm result.
+
+    Returns:
+        Success fields plus `origin_error_mm` and `axis_error_degrees`, each
+        None when paradigm returned no value.
+    """
+    return {
         "success": result.success,
         "runtime_seconds": result.runtime_seconds,
         "failure_stage": result.failure_stage,
         "failure_reason": result.failure_reason,
+        "origin_error_mm": (
+            distance_mm(result.recovered_origin, ground_truth.origin_after)
+            if result.recovered_origin is not None
+            else None
+        ),
+        "axis_error_degrees": (
+            axis_angle_error_degrees(result.recovered_axis, ground_truth.axis_after)
+            if result.recovered_axis is not None
+            else None
+        ),
     }
-
-    if result.recovered_origin is not None:
-        metrics["origin_error_mm"] = distance_mm(result.recovered_origin, gt.origin_after)
-    else:
-        metrics["origin_error_mm"] = None
-
-    if result.recovered_axis is not None:
-        metrics["axis_error_degrees"] = axis_angle_error_degrees(result.recovered_axis, gt.axis_after)
-    else:
-        metrics["axis_error_degrees"] = None
-
-    return metrics
 
 
 def evaluate_case(
-    gt: GroundTruth,
+    ground_truth: GroundTruth,
     result: ParadigmResult,
     sdf_backend: str,
     field_metrics: dict | None = None,
@@ -39,21 +57,23 @@ def evaluate_case(
     dr_baseline_heatmap_json_path: str | None = None,
     repeat_check: dict | None = None,
 ) -> EvaluationResult:
-    """Assembles the full per-case EvaluationResult: pose recovery (always),
-    cap_detected (from the ParadigmResult paradigm.api already surfaces this
-    on), field self-consistency (only when the caller has already computed
-    field_metrics -- see field_metrics.py::compute_field_metrics, run once
-    per case in cli.py when a clean-baseline invocation succeeded), and a
-    determinism check (only on sampled cases -- see determinism.py).
+    """Combines pose, field, and determinism scores into one result. Performs no I/O.
 
-    This function does no I/O and does not itself run paradigm again --
-    cli.py owns invocation and file writes; this just combines already-
-    computed pieces into one typed result.
+    Args:
+        ground_truth: Known origin and axis after perturbation.
+        result: Paradigm result.
+        sdf_backend: Backend used.
+        field_metrics: Output of `compute_field_metrics`, when a baseline exists.
+        dr_diff_grid_path: Saved difference grid path.
+        dr_baseline_heatmap_json_path: Baseline heatmap path.
+        repeat_check: Output of `check_repeat_determinism`, on sampled cases.
+
+    Returns:
+        The case scores.
     """
-    pose = evaluate_pose_recovery(gt, result)
+    pose = evaluate_pose_recovery(ground_truth, result)
     field_metrics = field_metrics or {}
     repeat_check = repeat_check or {}
-
     return EvaluationResult(
         success=pose["success"],
         failure_stage=pose["failure_stage"],

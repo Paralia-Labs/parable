@@ -1,8 +1,5 @@
-/* paralia brand tokens */
-/* Vendored build output. Generated upstream by Paralia's design-system tooling
-   (tokens/compile.js from brands/paralia.json) — that tooling is NOT part of
-   this repo, so there is no build step here to re-run. Edit this file directly,
-   or re-vendor from upstream. */
+/* Paralia brand tokens. Dark values on :root; light values on body.light. */
+
 :root {
   --color-accent: #183EFC;
   --color-bg: #0b0e15;
@@ -39,7 +36,6 @@
   --space-xl: 40px;
 }
 
-/* light-mode overrides */
 body.light {
   --color-bg: #f5f7fa;
   --color-panel: #f5f7fa;

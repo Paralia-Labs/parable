@@ -1,53 +1,75 @@
+"""Vector and rotation helpers."""
+
 from __future__ import annotations
 
 import math
+
 import numpy as np
 
 
-def normalize(v: np.ndarray) -> np.ndarray:
-    n = np.linalg.norm(v)
-    if n == 0:
+def normalize(vector: np.ndarray) -> np.ndarray:
+    """Returns the vector scaled to unit length.
+
+    Args:
+        vector: Nonzero vector.
+
+    Returns:
+        Unit vector.
+
+    Raises:
+        ValueError: If the vector has zero length.
+    """
+    length = np.linalg.norm(vector)
+    if length == 0:
         raise ValueError("Cannot normalize zero-length vector")
-    return v / n
+    return vector / length
 
 
 def random_unit_vector(rng: np.random.Generator) -> np.ndarray:
+    """Returns a direction drawn uniformly from the unit sphere."""
     return normalize(rng.normal(size=3))
 
 
 def rotation_matrix(axis: np.ndarray, degrees: float) -> np.ndarray:
-    """Rotation matrix for `degrees` about `axis` (Rodrigues' rotation formula)."""
-    axis = normalize(axis)
+    """Builds the rotation about an axis (Rodrigues' rotation formula).
+
+    Args:
+        axis: Rotation axis, any length.
+        degrees: Rotation angle.
+
+    Returns:
+        Rotation matrix, shape (3, 3).
+    """
+    x, y, z = normalize(axis)
     theta = math.radians(degrees)
-    x, y, z = axis
     c = math.cos(theta)
     s = math.sin(theta)
-    C = 1 - c
-    return np.array([
-        [c + x*x*C, x*y*C - z*s, x*z*C + y*s],
-        [y*x*C + z*s, c + y*y*C, y*z*C - x*s],
-        [z*x*C - y*s, z*y*C + x*s, c + z*z*C],
-    ], dtype=float)
+    one_minus_c = 1 - c
+    return np.array(
+        [
+            [c + x * x * one_minus_c, x * y * one_minus_c - z * s, x * z * one_minus_c + y * s],
+            [y * x * one_minus_c + z * s, c + y * y * one_minus_c, y * z * one_minus_c - x * s],
+            [z * x * one_minus_c - y * s, z * y * one_minus_c + x * s, c + z * z * one_minus_c],
+        ],
+        dtype=float,
+    )
 
 
-def axis_angle_error_degrees(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+def axis_angle_error_degrees(
+    first_axis: tuple[float, float, float], second_axis: tuple[float, float, float]
+) -> float:
+    """Returns the angle between two undirected axes, in [0, 90] degrees.
+
+    Antiparallel axes score 0: a limb axis is a line, not a direction.
+
+    Args:
+        first_axis: First axis, any length.
+        second_axis: Second axis, any length.
+
+    Returns:
+        Angle in degrees.
     """
-    Angle between two axes, in degrees, in [0, 90].
-
-    **The `abs()` is deliberate — do not remove it.** A limb axis is undirected:
-    it names a line, not an arrow. An algorithm that recovers the axis pointing
-    the opposite way (dot product -1) has found exactly the right line, so that
-    must score 0 degrees of error, not 180. Taking `abs()` before `acos` folds
-    antiparallel onto parallel and gives that.
-
-    Dropping the `abs()` would silently turn every correctly-recovered-but-
-    flipped axis into a maximal error and corrupt every axis metric in the
-    harness, without anything failing loudly.
-
-    The `clip` guards `acos` against dot products a hair outside [-1, 1] from
-    floating-point rounding in `normalize`.
-    """
-    av = normalize(np.array(a, dtype=float))
-    bv = normalize(np.array(b, dtype=float))
-    dot = float(np.clip(abs(np.dot(av, bv)), -1.0, 1.0))
-    return math.degrees(math.acos(dot))
+    first_unit = normalize(np.array(first_axis, dtype=float))
+    second_unit = normalize(np.array(second_axis, dtype=float))
+    cosine = float(np.clip(abs(np.dot(first_unit, second_unit)), -1.0, 1.0))
+    return math.degrees(math.acos(cosine))

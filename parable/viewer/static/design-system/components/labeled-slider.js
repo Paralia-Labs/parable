@@ -1,37 +1,10 @@
 /**
- * labeled-slider — range input with label and live value display
+ * Custom element `<labeled-slider>`: a range input with a label and live value.
  *
- * Markup:
- *   <labeled-slider name="U" label="Longitudinal · U"
- *     min="6" max="96" step="1" value="48"></labeled-slider>
- *
- *   <labeled-slider name="r_dist" label="Distal radius · r₀"
- *     min="10" max="60" step="0.5" value="27" decimals="1"></labeled-slider>
- *
- * Attributes:
- *   name      string   Identifier passed in event detail
- *   label     string   Display label text
- *   min       number   Range minimum (passed to <input type=range>)
- *   max       number   Range maximum
- *   step      number   Step interval
- *   value     number   Initial value
- *   decimals  number   Decimal places for live value display (default 0)
- *
- * Events (bubble):
- *   labeled-slider-input   fires on every drag tick  →  detail: { name, value: number }
- *   labeled-slider-change  fires on release           →  detail: { name, value: number }
- *
- * Property:
- *   .value  →  current numeric value
- *
- * Method:
- *   .configure({ min, max, step, value })  →  reprogram the range after mount
- *   (e.g. once real data bounds are known). Any key can be omitted. Does not
- *   dispatch labeled-slider-input/-change — call sites that need downstream
- *   state to pick up the new value should do so themselves.
- *
- * Theming: reads --slider-track-height, --slider-thumb-size, --color-grid,
- * --color-signal, --font-mono, --color-text. All have fallbacks.
+ * Attributes: `name`, `label`, `min`, `max`, `step`, `value`, `decimals`.
+ * Fires bubbling `labeled-slider-input` while dragging and `labeled-slider-change`
+ * on release, both with `detail: { name, value }`.
+ * `configure({ min, max, step, value })` updates the range without firing events.
  */
 class LabeledSlider extends HTMLElement {
   connectedCallback() {
@@ -77,6 +50,10 @@ class LabeledSlider extends HTMLElement {
 
   get value() { return +this._input.value; }
 
+  /**
+   * Updates the range without firing events. Omitted keys are unchanged.
+   * @param {{min?: number, max?: number, step?: number, value?: number}} range - New range values.
+   */
   configure({ min, max, step, value } = {}) {
     if (!this._input) return;
     if (min   !== undefined) this._input.min   = min;

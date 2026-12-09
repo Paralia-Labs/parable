@@ -6,9 +6,6 @@ on:
   pull_request:
 
 jobs:
-  # End-to-end smoke test in stub mode. No paradigm access, no network beyond
-  # installing dependencies — `mode: stub` exercises generation, perturbation,
-  # ground truth, evaluation and manifest writing with no external service.
   smoke:
     runs-on: ubuntu-latest
     strategy:
@@ -21,7 +18,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - run: pip install -e .
+      - run: pip install -e ".[dev]"
+
+      - run: ruff check .
+      - run: ruff format --check .
 
       - name: Run a stub-mode batch
         run: parable run --config examples/basic_run.yaml
@@ -55,9 +55,6 @@ jobs:
           parable run --config examples/basic_run.yaml
           echo "second run completed without error"
 
-  # Guards a real regression: the viewer's static assets have to ship inside the
-  # package, or `parable viewer` works from an editable checkout and breaks for
-  # everyone who installs normally.
   package:
     runs-on: ubuntu-latest
     steps:

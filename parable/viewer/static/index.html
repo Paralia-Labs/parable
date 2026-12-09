@@ -9,14 +9,6 @@
   "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js"
 }}
 </script>
-<!-- Brand tokens vendored at parable/viewer/static/design-system/ --
-     originally from Paralia's internal design-system tooling, copied in since
-     this repo is a standalone open-source project with no access to that
-     private tooling. They are vendored *output*: the compile.js/JSON build
-     step that generated them lives in that private tooling and is not part of
-     this repo, so edit the compiled CSS directly here (or re-vendor).
-     Served at /design-system/... by this app's own viewer/server.py
-     (see _DESIGN_SYSTEM_DIR there). -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet" />
@@ -33,28 +25,8 @@
 <script type="module" src="/design-system/components/theme-toggle.js"></script>
 <style>
   * { box-sizing: border-box; }
-  /* app-chrome.css positions theme-toggle absolute against <main> (documented,
-     shared-across-apps pattern) -- fine while main's content fits the
-     viewport, but main scrolls (overflow-y:auto) and an absolutely-positioned
-     descendant of a scrolling container scrolls with it. The sweep UI made
-     the Generate form tall enough that main now actually scrolls, exposing
-     this. Overriding to fixed here (not in the shared submodule, since other
-     apps may rely on the documented pattern) pins it to the viewport instead,
-     matching what a theme toggle should do. Same specificity as
-     app-chrome.css's rule; wins on source order since this <style> loads
-     after that stylesheet's <link>. */
   theme-toggle { position: fixed; }
 
-  /* design-system's body.light override mutes --color-ok/--color-warn/
-     --color-fail relative to their :root (dark) values -- fine for general
-     page chrome, but it visibly desaturates the one thing these three
-     tokens are actually FOR: pass/near/fail status badges and the severity
-     chart's threshold/mean-line. Pin them back to the dark values in light
-     mode too, same specificity/source-order-wins pattern as the rule above
-     -- deliberately not touching --color-muted/--color-rule (the neutral/
-     STUB token and general secondary text) since forcing those to their
-     dark values would hurt general text contrast on a light background,
-     which isn't what was asked for. */
   body.light {
     --color-ok: #4fd6a0;
     --color-warn: #ffcc4d;
@@ -71,7 +43,6 @@
     overflow: hidden;
   }
 
-  /* ---------- Left rail: controls ---------- */
   aside {
     grid-row: 1 / 3;
     background: var(--color-panel);
@@ -101,7 +72,6 @@
     line-height: 1.5;
   }
 
-  /* ---------- Run tab bar ---------- */
   .tab-bar {
     grid-column: 2; grid-row: 1;
     display: flex; align-items: flex-end; gap: 2px;
@@ -145,7 +115,6 @@
   }
   .tab-add:hover, .tab-add.active { color: var(--color-accent); background: var(--color-panel); }
 
-  /* ---------- Main panel: visuals ---------- */
   main {
     grid-column: 2; grid-row: 2;
     position: relative;   /* required: theme-toggle positions absolute against this */
@@ -155,10 +124,8 @@
   .view { display: flex; flex-direction: column; gap: 20px; }
   .view[hidden] { display: none; }
 
-  /* ---- Empty state ---- */
   .empty-state { display: flex; align-items: center; justify-content: center; height: 100%; }
 
-  /* ---- Status banner (canceled/failed/error tabs, shown above any view) ---- */
   .status-banner {
     padding: 10px 14px; border-radius: var(--radius-sm); font-size: 12px;
     border: 1px solid var(--color-rule);
@@ -166,25 +133,16 @@
   .status-banner--canceled { border-color: var(--color-warn); color: var(--color-warn); }
   .status-banner--failed, .status-banner--error { border-color: var(--color-fail); color: var(--color-fail); }
 
-  /* ---- Generating progress ---- */
   .progress-panel { max-width: 420px; margin: 40px auto; text-align: center; }
   .progress-track { width: 100%; height: 6px; border-radius: 3px; background: var(--color-panel-2); overflow: hidden; margin: 14px 0; }
   .progress-fill { height: 100%; background: var(--color-accent); transition: width .2s; }
   .progress-caption { font-size: 12px; color: var(--color-muted); }
 
-  /* ---- Generate form ---- */
   .generate-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
   .generate-form .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .generate-form .perturb-row { display: flex; align-items: center; gap: 10px; }
-  /* .cs-input-group sets its own display:flex (design-system components.css),
-     same specificity as the browser's [hidden]{display:none} -- author rules
-     win that tie, so a plain [hidden] toggle on a .cs-input-group silently
-     does nothing. Same fix pattern as .view[hidden]/.rail-section[hidden]
-     above, added here (not in the shared submodule) since only this form's
-     fields combine hidden-toggling with .cs-input-group. */
   .generate-form .cs-input-group[hidden] { display: none; }
 
-  /* ---- Overview ---- */
   .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
   .stat-value { font-size: 22px; font-family: var(--font-display-2); color: var(--color-text); }
   .stat-label { font-size: 11px; color: var(--color-ink-faint); margin-top: 4px; }
@@ -212,7 +170,6 @@
   }
   .empty-note { color: var(--color-ink-faint); font-size: 12px; }
 
-  /* ---- Severity panel + UMAP defect-similarity view ---- */
   .severity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
   .severity-chart-card { padding: 0; }
   .severity-chart-title { font-size: 11px; color: var(--color-muted); padding: 10px 12px 0; }
@@ -221,7 +178,6 @@
   .umap-threshold-row input[type="range"] { flex: 1; max-width: 260px; accent-color: var(--color-accent); }
   .umap-scatter-svg { width: 100%; height: 420px; display: block; cursor: pointer; }
 
-  /* ---- Field-comparison card ---- */
   .heatmap-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
   .heatmap-panel { text-align: center; }
   .heatmap-panel img { width: 100%; border-radius: var(--radius-sm); background: var(--color-panel-2); }
@@ -231,14 +187,12 @@
   .spatial-breakdown-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
   .spatial-breakdown-grid .stat-value { font-size: 15px; }
 
-  /* ---- Grid ---- */
   .grid-summary { font-size: 12px; color: var(--color-ink-faint); }
   .cs-variant-card__thumb .placeholder {
     display: flex; align-items: center; justify-content: center;
     width: 100%; height: 100%; color: var(--color-ink-faint); font-size: 10px;
   }
 
-  /* ---- Detail ---- */
   .detail-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .detail-header h2 { font-size: 16px; margin: 0; font-family: var(--font-display-2); }
   #detail-viewport {
@@ -263,24 +217,20 @@
   <aside>
     <app-header app-title="para.ble" app-subtitle="test range" logo-src="public/Parable_Icon.svg"></app-header>
 
-    <!-- Empty-state controls -->
     <div class="rail-section" id="controls-empty">
       <div class="rail-note">No runs open yet.</div>
       <button class="cs-btn cs-btn--primary" id="btn-new-run-empty">+ Generate a run</button>
       <button class="cs-btn cs-btn--secondary" id="btn-upload-run-empty">Restore run (.zip)</button>
     </div>
 
-    <!-- Generate-form controls -->
     <div class="rail-section" id="controls-generate" hidden>
       <div class="rail-note">Configure a dataset and generate it — runs in the background, switch tabs freely while it works.</div>
     </div>
 
-    <!-- Progress controls (a run currently queued/running) -->
     <div class="rail-section" id="controls-progress" hidden>
       <div class="rail-note">This run is generating in the background — switch to another tab freely while it works.</div>
     </div>
 
-    <!-- Overview controls -->
     <div class="rail-section" id="controls-overview" hidden>
       <div class="rail-note">
         Batch health for this run. Adjust pass/near-threshold cutoffs from the case grid.
@@ -290,7 +240,6 @@
       <div class="rail-note" id="hydration-status" hidden></div>
     </div>
 
-    <!-- Grid controls -->
     <div class="rail-section" id="controls-grid" hidden>
       <div class="rail-heading">Status</div>
       <div class="chip-row" id="status-chips">
@@ -357,7 +306,6 @@
       <button class="cs-btn cs-btn--secondary" id="btn-download-grid-html">Download grid as HTML</button>
     </div>
 
-    <!-- Detail controls -->
     <div class="rail-section" id="controls-detail" hidden>
       <button class="cs-btn cs-btn--secondary" id="btn-back-to-grid">← Back to grid</button>
       <div class="chip-row">
@@ -379,7 +327,6 @@
   <div class="status-banner status-banner--failed" id="upload-error" hidden style="position:fixed;top:52px;right:12px;z-index:50;max-width:320px;"></div>
 
   <main>
-    <!-- ============ Empty state (no runs open) ============ -->
     <div class="view empty-state" id="view-empty" hidden>
       <div class="cs-card" style="max-width:420px;text-align:center;">
         <h2 style="margin-top:0;font-family:var(--font-display-2);font-size:16px;">No runs open</h2>
@@ -387,7 +334,6 @@
       </div>
     </div>
 
-    <!-- ============ Generate form ============ -->
     <div class="view" id="view-generate" hidden>
       <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Generate a new run</h2>
       <form class="generate-form" id="generate-form">
@@ -560,8 +506,6 @@
       </form>
     </div>
 
-    <!-- ============ Generating progress (dedicated view — never overwritten
-         by the real overview/grid/detail views once the run finishes) ============ -->
     <div class="view" id="view-progress" hidden>
       <div class="progress-panel">
         <div class="rail-heading" id="progress-heading"></div>
@@ -571,7 +515,6 @@
       </div>
     </div>
 
-    <!-- ============ Run overview ============ -->
     <div class="view" id="view-overview" hidden>
       <div id="overview-status-banner"></div>
       <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Run overview</h2>
@@ -625,14 +568,12 @@
       </div>
     </div>
 
-    <!-- ============ Case grid ============ -->
     <div class="view" id="view-grid" hidden>
       <div id="grid-status-banner"></div>
       <h2 style="margin:0;font-family:var(--font-display-2);font-size:18px;">Case grid</h2>
       <div class="cs-variant-grid" id="case-grid"></div>
     </div>
 
-    <!-- ============ Case detail ============ -->
     <div class="view" id="view-detail" hidden>
       <div id="detail-status-banner"></div>
       <div class="detail-header">
@@ -659,12 +600,6 @@ import * as THREE from "three";
 import { STLLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/STLLoader.js";
 import { UMAP } from "https://esm.sh/umap-js@1.3.3";
 
-/* ==========================================================================
-   Backend client — isolates "local devserver" vs "hosted (proxied through
-   the Website)" so the rest of the app never has to care which one it's
-   talking to. window.__PARABLE_HOSTED__ is injected by wireViewerRoute.ts
-   when this page is served from the hosted embed; absent/false locally.
-   ========================================================================== */
 
 function createBackendClient() {
   const hosted = !!window.__PARABLE_HOSTED__;
@@ -737,15 +672,6 @@ function createBackendClient() {
 
 const backend = createBackendClient();
 
-/* ==========================================================================
-   Persistent local cache (IndexedDB) — backs all per-run file access so
-   browsing survives a page refresh and a finished run can be fully hydrated
-   in the background (see hydrateRun below), not just fetched lazily as the
-   user happens to scroll/open cases. Export reads straight out of this
-   cache; import writes straight into it — an "imported" run is simply one
-   whose cache is pre-populated from a zip instead of from network fetches,
-   so both are read through the exact same runFile*() helpers below.
-   ========================================================================== */
 
 const CACHE_DB_NAME = "parable-cache";
 const CACHE_DB_VERSION = 1;
@@ -813,11 +739,6 @@ async function markCaseHydrated(runId, caseId) {
   await putRunCacheStatus(status);
 }
 
-/* ── cache-first per-run file access — replaces direct fetch(backend.dataUrl(...))
-   calls throughout the app. A cache hit never touches the network. A cache
-   miss on a "network"-origin run fetches once and writes through; a miss on
-   an "imported" run means the archive didn't contain that file (no server to
-   fall back to). ────────────────────────────────────────────────────────── */
 
 async function runFileArrayBuffer(tab, path) {
   const rec = await cacheGet(tab.runId, path);
@@ -844,10 +765,6 @@ async function runFileJson(tab, path, fallback) {
   }
 }
 
-/* ── background hydration — fetches every case's files (not just visited
-   ones) into the cache above, so "download run" and revisiting after a
-   refresh are both instant instead of triggering a fetch burst. Triggered
-   automatically once a run's data has loaded successfully (see loadRunData). ── */
 
 const HYDRATE_CONCURRENCY = 6;
 
@@ -917,10 +834,6 @@ async function maybeStartHydration(tab) {
   }
 }
 
-/* ── hand-rolled ZIP reader/writer (no library) — real DEFLATE via the
-   browser's built-in CompressionStream/DecompressionStream where available,
-   falling back to uncompressed "stored" entries otherwise. Produces/reads a
-   fully standard zip file, openable in any zip tool. ─────────────────────── */
 
 const HAS_COMPRESSION_STREAM = typeof CompressionStream !== "undefined" && typeof DecompressionStream !== "undefined";
 
@@ -1070,7 +983,6 @@ async function readZip(blob) {
   return result;
 }
 
-/* ── export / import ─────────────────────────────────────────────────────── */
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -1170,14 +1082,7 @@ async function importRunArchive(file) {
   navigateTo(runId);
 }
 
-/* ==========================================================================
-   Data load, parse, classify
-   ========================================================================== */
 
-// Quote-aware CSV parser. Necessary because `translation_mm` is written as a
-// bracketed, comma-separated vector inside one cell (e.g. "[12.3, -4.5, 6.7]"),
-// which Python's csv.DictWriter correctly RFC-4180-quotes on the write side —
-// a naive split(',') would incorrectly split inside that quoted field.
 function parseCsv(text) {
   const rows = [];
   let row = [], field = "", inQuotes = false;
@@ -1193,7 +1098,6 @@ function parseCsv(text) {
     } else if (c === ",") {
       row.push(field); field = "";
     } else if (c === "\r") {
-      // skip
     } else if (c === "\n") {
       row.push(field); rows.push(row); row = []; field = "";
     } else {
@@ -1206,8 +1110,6 @@ function parseCsv(text) {
   return { headers, rows };
 }
 
-// translation_mm's inner vector is safe to split on ',' directly — its three
-// numeric components never contain commas or quotes themselves.
 function parseTranslationVector(cell) {
   if (!cell) return null;
   const inner = cell.trim().replace(/^\[/, "").replace(/\]$/, "");
@@ -1233,7 +1135,6 @@ function normalizeRow(headers, cells) {
     mesh_duplicate_boundary_count: num(obj.mesh_duplicate_boundary_count),
     mesh_duplicate_boundary_avg_length_mm: num(obj.mesh_duplicate_boundary_avg_length_mm),
     noise_sigma_mm: num(obj.noise_sigma_mm),
-    // csv.DictWriter writes Python bools as the literal strings "True"/"False".
     success: obj.success === "True",
     origin_error_mm: num(obj.origin_error_mm),
     axis_error_degrees: num(obj.axis_error_degrees),
@@ -1250,13 +1151,6 @@ function normalizeRow(headers, cells) {
   };
 }
 
-// Status classification. GRAY (stub) takes precedence over everything else
-// since a stub-mode result is a fabricated placeholder, not a real outcome.
-// RED is reserved strictly for success===false (a real pipeline failure) —
-// a "success" case whose error exceeds even the fail-min slider still has no
-// 5th bucket in this design; it folds into YELLOW alongside true near-
-// threshold cases (the fail-min slider is a visual/informational upper edge
-// of that band, not a second cut line).
 function classifyStatus(row, thresholds, runMeta) {
   if ((runMeta && runMeta.paradigm_mode === "stub") || row.failure_stage === "harness") return "stub";
   if (!row.success) return "fail";
@@ -1275,9 +1169,6 @@ function percentile(sortedArr, p) {
 const median = arr => percentile(arr, 50);
 const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : v.toFixed(d);
 
-/* ==========================================================================
-   Shared Three.js mesh helpers (used by both grid thumbnails and case detail)
-   ========================================================================== */
 
 const stlLoader = new STLLoader();
 
@@ -1291,16 +1182,9 @@ function computeFit(geometry) {
   const box = geometry.boundingBox;
   const center = new THREE.Vector3(); box.getCenter(center);
   const size = new THREE.Vector3(); box.getSize(size);
-  // Floor guards only against a literal zero-size (degenerate) box — OpenLimbTT's
-  // reconstruction is meter-scale, so a real mesh's radius is legitimately < 1,
-  // and clamping it up to 1 there made every case detail view frame a sphere
-  // 3-5x bigger than the actual mesh, which is why it always looked tiny in view.
   return { center, radius: Math.max(1e-6, size.length() / 2) };
 }
 
-// Short-lived offscreen render → static data URL, then fully disposed —
-// keeps concurrent live WebGL contexts from accumulating as the grid scrolls
-// (browsers cap how many can exist at once).
 function renderThumbnailDataURL(geometry, isLight, size = 256) {
   const canvas = document.createElement("canvas");
   canvas.width = size; canvas.height = size;
@@ -1334,11 +1218,6 @@ function renderThumbnailDataURL(geometry, isLight, size = 256) {
   return dataUrl;
 }
 
-// Builds a vertex-colored BufferGeometry from a paradigm save_intermediates
-// heatmap.json (vertices/indices already triangulated server-side, "dr" flat
-// array aligned to vertices) and a diverging color scale symmetric around 0,
-// shared across both panels of the field-comparison card so 0 lands at the
-// same visual midpoint in both -- see divergingDrColor above.
 function heatmapGeometry(heatmapJson, absMax) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(heatmapJson.vertices, 3));
@@ -1354,11 +1233,6 @@ function heatmapGeometry(heatmapJson, absMax) {
   return geo;
 }
 
-// Static baked thumbnail, same short-lived-renderer pattern as
-// renderThumbnailDataURL, but MeshBasicMaterial + vertexColors so the
-// heatmap color reads correctly regardless of orbit angle -- deliberately
-// unlit, unlike the flat-gray MeshStandardMaterial used for plain mesh
-// renders elsewhere in this file.
 function renderHeatmapThumbnailDataURL(geometry, isLight, size = 260) {
   const canvas = document.createElement("canvas");
   canvas.width = size; canvas.height = size;
@@ -1387,19 +1261,8 @@ function renderHeatmapThumbnailDataURL(geometry, isLight, size = 260) {
   return dataUrl;
 }
 
-// Minimal hand-rolled orbit controls (mirrors paradigm/viewer's pattern — no
-// extra CDN dependency for OrbitControls).
 function makeOrbit(camera, dom, target) {
   let az = 0.7, pol = 1.15, rad = 240;
-  // Scroll-zoom bounds, tied to each case's own auto-fit distance (set in
-  // fitTo below) rather than an absolute unit range -- same "no absolute
-  // floor" reasoning as computeFit/fitTo's own radius floor, since meshes
-  // here span meter-scale to hundreds-of-mm-scale depending on the source.
-  // Without a zoom control at all, a real but small defect (a 20-30mm
-  // discontinuity on a ~300mm limb) is stuck at whole-mesh-fit framing and
-  // reads as an imperceptible speck -- confirmed by screenshotting a case
-  // with known, face-count-verified discontinuities: invisible at the fixed fit
-  // distance, unmistakable once zoomed in close.
   let minRad = 1e-3, maxRad = 1e6;
   let dragging = false, px = 0, py = 0;
   const apply = () => {
@@ -1420,8 +1283,6 @@ function makeOrbit(camera, dom, target) {
   });
   dom.addEventListener("wheel", e => {
     e.preventDefault();
-    // Exponential (multiplicative) step so zoom feels consistent whether
-    // already close in or still far out, unlike a fixed additive delta.
     rad = Math.max(minRad, Math.min(maxRad, rad * Math.exp(e.deltaY * 0.001)));
     apply();
   }, { passive: false });
@@ -1429,13 +1290,7 @@ function makeOrbit(camera, dom, target) {
   return {
     fitTo(center, radius) {
       target.copy(center);
-      // Same meter-scale note as computeFit(): the floor only needs to guard
-      // against a literal zero radius, not assume a "hundreds of units" mesh.
       rad = Math.max(1e-3, radius / Math.tan(Math.PI / 8) * 1.3);
-      // Re-derive the zoom range from this case's own fit distance every
-      // time a new case loads -- lets scroll zoom in ~20x closer than the
-      // initial whole-mesh framing (close enough to inspect a small
-      // discontinuity/duplicate-boundary patch) and out to ~6x farther.
       minRad = rad * 0.05;
       maxRad = rad * 6;
       apply();
@@ -1447,11 +1302,6 @@ function addAxisMarker(scene, origin, axis, color, length) {
   const originVec = new THREE.Vector3(...origin);
   const dirVec = new THREE.Vector3(...axis);
   if (dirVec.lengthSq() === 0) dirVec.set(0, 0, 1); else dirVec.normalize();
-  // Sized purely as a fraction of `length` (itself derived from the mesh's
-  // own bounding radius) — no absolute floor, since these meshes' absolute
-  // coordinate scale varies (OpenLimbTT's reconstruction is meter-scale, so
-  // an absolute floor sized for a "normal" hundreds-of-units mesh would
-  // dwarf and hide a mesh whose whole bounding radius is only ~1 unit).
   const sphere = new THREE.Mesh(
     new THREE.SphereGeometry(length * 0.05, 16, 12),
     new THREE.MeshBasicMaterial({ color })
@@ -1463,10 +1313,6 @@ function addAxisMarker(scene, origin, axis, color, length) {
   return [sphere, arrow];
 }
 
-// mesh_discontinuity's boundary_edges (and mesh_duplicate_boundary's duplicate_boundary_edges)
-// are raw coordinate pairs (not vertex indices -- STLLoader produces a
-// non-indexed triangle soup, so indices from parable's internal Mesh wouldn't
-// correspond to anything here).
 function addBoundaryEdgeHighlight(group, edges, color = 0xff00ff) {
   const positions = [];
   for (const [a, b] of edges) positions.push(a[0], a[1], a[2], b[0], b[1], b[2]);
@@ -1476,9 +1322,6 @@ function addBoundaryEdgeHighlight(group, edges, color = 0xff00ff) {
   group.add(new THREE.LineSegments(geometry, material));
 }
 
-/* ==========================================================================
-   Per-tab state
-   ========================================================================== */
 
 class RunTab {
   constructor(runId) {
@@ -1536,9 +1379,6 @@ function activeTab() {
   return openRuns.get(activeRunId) || null;
 }
 
-/* ==========================================================================
-   Run lifecycle: load, poll, cancel, close
-   ========================================================================== */
 
 async function loadRunData(tab) {
   try {
@@ -1548,11 +1388,6 @@ async function loadRunData(tab) {
       runFileJson(tab, "aggregate.json", null),
     ]);
     tab.runMeta = metaJson;
-    // aggregate.json now exists for every run (plain or sweep) -- write_aggregate
-    // is unconditional -- so this is kept whenever the fetch succeeded, not
-    // just for sweeps. is_sweep still separately gates the severity-curve
-    // panel; the UMAP panel is gated on whether `cases` has any entries,
-    // independent of run type.
     tab.aggregate = aggregateJson || null;
     if (tab.aggregate && tab.umapColorThreshold === null) {
       tab.umapColorThreshold = tab.aggregate.thresholds.dr_accuracy_pct;
@@ -1604,7 +1439,6 @@ async function loadRunData(tab) {
     tab.filters.noiseSigmaMax = tab.dataBounds.noiseSigmaMax;
     tab.failureStages = [...new Set(tab.allRows.map(r => r.failure_stage).filter(Boolean))].sort();
 
-    // Don't stomp a terminal canceled/failed status just because data loaded fine.
     if (tab.lifecycle !== "canceled" && tab.lifecycle !== "failed") tab.lifecycle = "done";
 
     if (tab.lifecycle === "done") {
@@ -1679,9 +1513,6 @@ async function cancelActiveRun() {
   await backend.cancelRun(tab.runId).catch(() => {});
 }
 
-/* ==========================================================================
-   Routing (hash encodes: #<runId>, #<runId>/grid, #<runId>/case/<id>, #new)
-   ========================================================================== */
 
 function navigateTo(runId, view, caseId) {
   if (runId === "__new__") { location.hash = "#new"; return; }
@@ -1695,9 +1526,6 @@ function navigateWithinActiveTab(view, caseId) {
   navigateTo(activeRunId, view, caseId);
 }
 
-// Reflect current in-memory state into the hash without re-triggering a
-// redundant reload (used after closing a tab, where the tab set changed but
-// there's no new data to fetch).
 function syncHashToState() {
   if (!activeRunId) location.hash = "";
   else if (activeRunId === "__new__") location.hash = "#new";
@@ -1724,9 +1552,6 @@ function applyHash() {
 
 window.addEventListener("hashchange", applyHash);
 
-/* ==========================================================================
-   Tab bar
-   ========================================================================== */
 
 function renderTabBar() {
   const bar = document.getElementById("run-tab-bar");
@@ -1767,16 +1592,9 @@ function renderTabBar() {
   bar.appendChild(restoreBtn);
 }
 
-/* ==========================================================================
-   Controls sync (sliders/chips/selects reflect whichever tab is active)
-   ========================================================================== */
 
 function setSlider(name, min, max, value) {
   const el = document.querySelector(`labeled-slider[name="${name}"]`);
-  // .configure() lands upstream in the content-system repo and only reaches
-  // this file's vendored design-system/ copy on a manual re-vendor — guard
-  // so a stale copy doesn't break the rest of the viewer, it just keeps the
-  // hardcoded default range/value.
   if (!el || typeof el.configure !== "function") return;
   el.configure({ min, max, value });
 }
@@ -1820,9 +1638,6 @@ function syncControlsToTab(tab) {
   document.getElementById("sort-select").value = tab.sortKey;
 }
 
-/* ==========================================================================
-   Filtering / sorting
-   ========================================================================== */
 
 function classifiedRows(tab) {
   return tab.allRows.map(row => ({ row, status: classifyStatus(row, tab.thresholds, tab.runMeta) }));
@@ -1897,9 +1712,6 @@ function currentGridRows(tab) {
   return applySort(tab, applyFilters(tab, classifiedRows(tab)));
 }
 
-/* ==========================================================================
-   Status banners (shown above overview/grid/detail for non-"done" tabs)
-   ========================================================================== */
 
 function renderStatusBanner(tab, elId) {
   const el = document.getElementById(elId);
@@ -1914,9 +1726,6 @@ function renderStatusBanner(tab, elId) {
   }
 }
 
-/* ==========================================================================
-   View: Run overview
-   ========================================================================== */
 
 function renderOverview(tab) {
   renderStatusBanner(tab, "overview-status-banner");
@@ -1961,18 +1770,9 @@ function renderOverview(tab) {
   if (hasCases) renderUmapPanel(tab);
 }
 
-/* ==========================================================================
-   Color scales — threshold-centered gradient (dr_accuracy_pct, one-sided
-   0-100%) and diverging (dr, a signed liner-fit deviation) — deliberately
-   different scales for deliberately different quantities, see
-   parable/CLAUDE.md's "Validation metrics -- design".
-   ========================================================================== */
 
 function rgbCss([r, g, b]) { return `rgb(${r},${g},${b})`; }
 
-// dR is a signed deviation -- blue (negative) through neutral (0) to red
-// (positive), symmetric around 0 so the same physical magnitude reads the
-// same regardless of sign.
 function divergingDrColor(v, absMax) {
   const t = absMax > 0 ? Math.max(-1, Math.min(1, v / absMax)) : 0;
   const NEUTRAL = [232, 230, 224], BLUE = [58, 110, 176], RED = [190, 74, 58];
@@ -1981,13 +1781,6 @@ function divergingDrColor(v, absMax) {
   return NEUTRAL.map((c, i) => Math.round(c + (target[i] - c) * f));
 }
 
-// Single source of truth for pass/near/fail colors: read the same
-// --color-ok/--color-warn/--color-fail custom properties the badges use
-// (design-system/tokens/brands/compiled/paralia.css, pinned to their
-// saturated dark-theme values in both themes by the body.light override
-// above) instead of a separately hand-picked palette. `stub` has no
-// equivalent badge token with theme-invariant saturation, so it stays a
-// flat literal gray, shared here instead of duplicated per call site.
 function hexToRgb(hex) {
   const n = parseInt(hex.replace("#", ""), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -2002,13 +1795,6 @@ function getStatusColorPalette() {
   };
 }
 
-// Continuous gradient centered on the pass/fail threshold, for the UMAP
-// chart: red at 0% -> yellow AT the threshold -> green at 100%, two
-// linear segments. Distance from the one threshold number is what the color
-// encodes -- "close to acceptable" reads as visually close to "acceptable,"
-// not a hard cliff the way a binary ring did. `palette` is resolved once by
-// the caller (getStatusColorPalette()), not re-derived per value, since this
-// runs once per case dot.
 function thresholdGradientColor(value, threshold, palette) {
   const RED = palette.fail, YELLOW = palette.near, GREEN = palette.pass;
   if (!(threshold > 0 && threshold < 100)) {
@@ -2023,15 +1809,6 @@ function thresholdGradientColor(value, threshold, palette) {
   return RED.map((c, i) => Math.round(c + (YELLOW[i] - c) * t));
 }
 
-// Embedded brand font (JetBrains Mono, regular weight, Latin subset) so
-// standalone exports are self-contained -- see resolveSvgColors/
-// buildGridHtmlExport below. Also fixes a pre-existing gap: --font-mono was
-// never actually loaded anywhere (only Outfit had a Google Fonts <link>), so
-// the live app itself silently fell back to whatever monospace font
-// happened to be installed. Source: the "latin" subset from
-// https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400 . Known
-// gap: this subset doesn't cover the Greek "σ" used in the noise-severity
-// label -- that one glyph falls back to the next font in the stack.
 const JETBRAINS_MONO_WOFF2_BASE64 = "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";
 const JETBRAINS_MONO_FONT_FACE_CSS =
   `@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;` +
@@ -2040,10 +1817,6 @@ const headFontStyle = document.createElement("style");
 headFontStyle.textContent = JETBRAINS_MONO_FONT_FACE_CSS;
 document.head.appendChild(headFontStyle);
 
-/* ==========================================================================
-   Severity-curve panel (Run Overview, sweep runs only) — reads aggregate.json
-   directly, no client-side stats recomputation.
-   ========================================================================== */
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs) {
@@ -2052,11 +1825,6 @@ function svgEl(tag, attrs) {
   return el;
 }
 
-/* ── chart download helpers — charts set fill/stroke to raw var(--color-*)
-   strings (theme colors live in the vendored design-system stylesheet), so
-   a standalone downloaded file must bake in the *computed* color at
-   click-time or it renders with missing/invalid colors once detached from
-   this page's stylesheets. ─────────────────────────────────────────────── */
 
 function resolveSvgColors(liveSvgEl) {
   const clone = liveSvgEl.cloneNode(true);
@@ -2073,15 +1841,6 @@ function resolveSvgColors(liveSvgEl) {
     }
   }
   clone.setAttribute("xmlns", SVG_NS);
-  // Embed the brand font so the file renders correctly fully standalone --
-  // no chart <text> sets font-family today, it just inherits from body live,
-  // an inheritance lost once serialized -- and so it still works when loaded
-  // via <img> (the confirmed real usage in case-study decks), which
-  // sandboxes the document from any external font link. Set as a
-  // presentation attribute on the root rather than inline per-element, so a
-  // page that inlines this markup directly (instead of <img>-embedding it)
-  // can still override it with an ordinary CSS rule -- presentation
-  // attributes are the lowest-priority style source.
   const fontStyle = document.createElementNS(SVG_NS, "style");
   fontStyle.textContent = JETBRAINS_MONO_FONT_FACE_CSS;
   clone.insertBefore(fontStyle, clone.firstChild);
@@ -2146,7 +1905,6 @@ function renderSeverityPanel(tab) {
     const x = v => PAD + (xMax > xMin ? (v - xMin) / (xMax - xMin) : 0.5) * (W - 2 * PAD);
     const y = v => H - PAD - Math.max(0, Math.min(1, v / yMax)) * (H - 2 * PAD);
 
-    // threshold line
     const threshold = tab.aggregate.thresholds[data.metric];
     if (threshold !== undefined) {
       svg.appendChild(svgEl("line", {
@@ -2155,7 +1913,6 @@ function renderSeverityPanel(tab) {
       }));
     }
 
-    // SE band
     if (withMean.length > 1) {
       const top = withMean.map(l => `${x(l.severity_value)},${y(l.metric_mean + (l.metric_se || 0))}`);
       const bot = withMean.slice().reverse().map(l => `${x(l.severity_value)},${y(l.metric_mean - (l.metric_se || 0))}`);
@@ -2164,7 +1921,6 @@ function renderSeverityPanel(tab) {
       }));
     }
 
-    // mean line
     if (withMean.length > 1) {
       svg.appendChild(svgEl("polyline", {
         points: withMean.map(l => `${x(l.severity_value)},${y(l.metric_mean)}`).join(" "),
@@ -2172,7 +1928,6 @@ function renderSeverityPanel(tab) {
       }));
     }
 
-    // points (+ crossing marker), with hover tooltip
     for (const level of withMean) {
       const isCrossing = level.severity_value === data.threshold_crossing_severity;
       const dot = svgEl("circle", {
@@ -2210,32 +1965,6 @@ function renderSeverityPanel(tab) {
   }
 }
 
-/* ==========================================================================
-   UMAP defect-similarity chart (Run Overview, any run with cases) — one
-   point per case, positioned by UMAP dimensionality reduction over that
-   case's defect severities (rotation, translation, decimation,
-   discontinuities, duplicate boundaries, noise) ONLY. shape_pca_coefficients (the case's
-   underlying anatomy) is available in aggregate.json's cases but
-   deliberately excluded from position: measured against real case data,
-   after z-scoring the 32-dim anatomy block still carries 16x the total
-   variance of the ~8-dim severity block (z-scoring equalizes each
-   dimension's own scale, not how many dimensions each concept gets), so
-   including it made UMAP cluster "which random anatomy a case drew" rather
-   than "how the algorithm handles different defects" -- the actual point
-   of this chart. See parable/CLAUDE.md for the full writeup.
-
-   Color is a separate channel from position -- dr_accuracy_pct via the
-   threshold gradient where available, falling back to the grid's own
-   pass/near/fail/stub classification where it isn't (rotation- or
-   translation-only cases score by origin/axis error instead, and a
-   mode="stub" case has no real score at all).
-
-   Every annotation (title, legend, loading-vector arrows, cluster labels)
-   is drawn as a native SVG element inside the one <svg> this function
-   builds, not an HTML overlay -- so downloadSvgAsFile/downloadSvgAsPng
-   (which just serialize/rasterize that node) capture it automatically, and
-   what's on screen is exactly what gets exported.
-   ========================================================================== */
 
 const UMAP_SEED = 1337;
 const UMAP_MIN_CASES = 4;
@@ -2256,10 +1985,6 @@ function severityValue(c, key) {
   return (c.severities && c.severities[key]) ?? 0;
 }
 
-// Only dimensions with real variance across this run's cases are worth
-// showing as an arrow/tooltip entry/cluster descriptor -- a perturbation
-// disabled for the whole run is a flat 0 for every case and carries no
-// information.
 function varyingSeverityKeys(cases) {
   return SEVERITY_KEYS.filter(key => {
     const vals = cases.map(c => severityValue(c, key));
@@ -2267,9 +1992,6 @@ function varyingSeverityKeys(cases) {
   });
 }
 
-// Deterministic PRNG (mulberry32) fed to UMAP's `random` option -- without a
-// fixed seed, UMAP's stochastic optimization reshuffles point positions on
-// every reload, defeating "read the chart by seeing how points cluster."
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -2283,10 +2005,6 @@ function umapFeatureVector(c) {
   return SEVERITY_KEYS.map(key => severityValue(c, key));
 }
 
-// z-score each dimension across all cases in the run so no single
-// perturbation's raw scale (mm vs degrees vs a unitless count) dominates
-// UMAP's distance metric. A dimension with no variance (e.g. a perturbation
-// disabled for the whole run) is left at 0 rather than divided by ~0.
 function standardizeFeatures(vectors) {
   const n = vectors.length, d = vectors[0].length;
   const means = new Array(d).fill(0), stds = new Array(d).fill(0);
@@ -2308,15 +2026,6 @@ async function computeUmapEmbedding(tab) {
   try {
     const data = standardizeFeatures(cases.map(umapFeatureVector));
     const nNeighbors = Math.min(15, cases.length - 1);
-    // minDist/spread raised well above UMAP's own defaults (0.1/1.0) --
-    // UMAP's coordinate units are arbitrary (only relative distance is
-    // meaningful, see the axis-label comment in renderUmapPanel), so these
-    // are the correct levers for "let me actually see individual points
-    // within a cluster" rather than just enlarging the rendered canvas,
-    // which would stretch every distance uniformly and leave tight
-    // clusters just as visually tight relative to the whole plot. Starting
-    // estimates, not derived -- confirm on real data and nudge further if
-    // still too tight (raised once already, from 0.1 -- still too tight).
     const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.65, spread: 1.3, random: mulberry32(UMAP_SEED) });
     const coords = await umap.fitAsync(data);
     tab.umapEmbedding = { tooFewCases: false, points: cases.map((c, i) => ({ case: c, x: coords[i][0], y: coords[i][1] })) };
@@ -2345,20 +2054,8 @@ function pearsonCorrelation(xs, ys) {
   return denom > 1e-9 ? num / denom : 0;
 }
 
-// Hand-rolled greedy label placement -- this project has zero npm
-// dependencies by design (CDN ES module imports only, see CLAUDE.md), so no
-// d3-labeler/d3-force. Every floating label box on this chart's canvas
-// (cluster callouts) goes through placeLabel so they avoid each other, not
-// just themselves -- pass the same `placedBoxes` array to every call and
-// they compose. Never drops a label: if no fully free slot exists within
-// the search radius, it takes the least-overlapping spot, since a
-// slightly-crowded label beats a silently missing one.
 const LABEL_FONT_SIZE = 9;
 
-// The whole page (and this chart's own exported-SVG font-family, see
-// resolveSvgColors below) is monospace (JetBrains Mono / ui-monospace
-// stack) -- a character-count estimate is accurate enough for spacing math
-// without a canvas measureText round-trip.
 function estimateTextWidth(text, fontSize = LABEL_FONT_SIZE) {
   return text.length * fontSize * 0.62;
 }
@@ -2367,12 +2064,6 @@ function boxesOverlap(a, b, pad = 2) {
   return !(a.x2 + pad < b.x1 || b.x2 + pad < a.x1 || a.y2 + pad < b.y1 || b.y2 + pad < a.y1);
 }
 
-// Try the ideal spot first, then rings of 8 candidates at increasing radius
-// around it, taking the first fully-free slot (of the given w/h box size)
-// that stays inside `bounds` (or, failing that, the least-overlapping
-// candidate found). Mutates `placedBoxes` with whichever box was chosen so
-// the next call routes around it too. Box-size-based rather than
-// text-based so both single-line and multi-line (callout) labels share it.
 function placeLabel(w, h, idealX, idealY, placedBoxes, bounds) {
   const step = Math.max(w, h) * 0.6, maxRadius = step * 6;
   const candidates = [{ x: idealX, y: idealY }];
@@ -2397,9 +2088,6 @@ function placeLabel(w, h, idealX, idealY, placedBoxes, bounds) {
   return best;
 }
 
-// A straight leader-line leg between two points, expressed as a degenerate
-// zero-thickness box so it can reuse boxesOverlap -- the same collision test
-// placeLabel already uses -- instead of a second geometry system.
 function segmentBox(p1, p2, pad = 1) {
   return {
     x1: Math.min(p1[0], p2[0]) - pad, x2: Math.max(p1[0], p2[0]) + pad,
@@ -2407,49 +2095,17 @@ function segmentBox(p1, p2, pad = 1) {
   };
 }
 
-// For an axis-aligned leg (p1 and p2 share an x or a y), check it against
-// `obstacles` (other clusters' boundary boxes, other already-placed callout
-// boxes) and, if blocked, insert exactly one perpendicular jog around the
-// first blocking obstacle found -- not a general path-solver, same bounded
-// "lightweight heuristic" posture as placeLabel and the DBSCAN clustering
-// elsewhere in this file. Returns the original 2-point segment when clear.
 function routeOrthogonalPath(p1, p2, obstacles) {
   const blocking = obstacles.find(o => boxesOverlap(segmentBox(p1, p2), o));
   if (!blocking) return [p1, p2];
   if (p1[1] === p2[1]) {
-    // horizontal leg -- jog vertically around the obstacle, above or below
-    // it, whichever side the leg is already closer to
     const jogY = p1[1] <= (blocking.y1 + blocking.y2) / 2 ? blocking.y1 - 8 : blocking.y2 + 8;
     return [p1, [p1[0], jogY], [p2[0], jogY], p2];
   }
-  // vertical leg -- jog horizontally around the obstacle
   const jogX = p1[0] <= (blocking.x1 + blocking.x2) / 2 ? blocking.x1 - 8 : blocking.x2 + 8;
   return [p1, [jogX, p1[1]], [jogX, p2[1]], p2];
 }
 
-// Lightweight density-based grouping (DBSCAN-style connected components,
-// no library) over the embedding's own 2D output -- NOT a validated
-// clustering algorithm choice, just enough to say "these points sit
-// together" so each blob can carry a description. `eps` is derived from
-// this run's own nearest-neighbor distances (a standard k-distance-graph
-// heuristic) rather than a hardcoded constant, so it scales with however
-// spread out a given run's embedding happens to be.
-//
-// Both constants below were retuned after a real 120-case run
-// (run_1783954471) showed the original values (eps x1.8, min size 2)
-// fragmenting one dense region into many spurious 2-3-point "clusters" --
-// most defect combinations (rotation/translation/noise/decimation)
-// land in one tightly-packed blob while duplicate boundaries/discontinuities form sparse arms
-// well away from it, and a single *global median* nearest-neighbor
-// distance is tuned for the dense blob's tight spacing, not this kind of
-// heterogeneous/bimodal density. Within the dense blob, points just past
-// that tight eps split into separate micro-clusters that each grab a
-// different, near-arbitrary dominant dimension by chance -- multiple
-// contradictory-looking labels for what a viewer would call one cluster.
-// Loosening eps and requiring a larger minimum size are both starting
-// estimates, not derived from a proper density analysis -- confirm real
-// runs produce a legible, small number of clusters and nudge further if
-// not.
 function clusterEmbeddingPoints(points) {
   const n = points.length;
   if (n < 3) return [];
@@ -2482,10 +2138,6 @@ function clusterEmbeddingPoints(points) {
   return [...groups.values()].filter(g => g.length >= minClusterSize); // small/incidental groups aren't a "cluster" worth labeling
 }
 
-// Which 1-2 severity dimensions distinguish this cluster from the run as a
-// whole -- a z-score of the cluster's mean against the full run's
-// mean/std, same reused case data, no new computation. Returns null if
-// nothing deviates enough to say anything meaningful.
 function describeCluster(clusterPoints, allPoints, varyingKeys) {
   const parts = [];
   for (const key of varyingKeys) {
@@ -2502,17 +2154,6 @@ function describeCluster(clusterPoints, allPoints, varyingKeys) {
   return parts.slice(0, 2).map(p => `${p.z > 0 ? "high" : "low"} ${SEVERITY_LABELS[p.key].label}`).join(", ");
 }
 
-// describeCluster runs independently per cluster with no knowledge of its
-// siblings, so two different DBSCAN clusters can easily produce identical
-// text (e.g. two separate blobs both landing on "high rotation, low
-// noise"). Group clusters by identical description so duplicate text
-// collapses into one label with a leader line to every cluster it
-// represents, instead of several copies of the same words stacking on
-// screen. Nothing is capped or dropped here -- every real cluster stays
-// represented, just not with its own redundant copy of shared text. Member
-// clusters are pooled before computing the group's own outcome stat (see
-// clusterOutcomeStat) so a merged label reports one number for everything
-// it actually represents, not just its anchor cluster.
 function mergeClusterLabels(clusters, points, varyingKeys, tab, px, py) {
   const groups = new Map();
   for (const cluster of clusters) {
@@ -2540,11 +2181,6 @@ function mergeClusterLabels(clusters, points, varyingKeys, tab, px, py) {
   });
 }
 
-// One flat "how good was this case" scalar per point, mirroring
-// umapColorFor's exact dr_accuracy_pct-first / pass-fail-fallback
-// precedence -- reused here (not re-derived) so the ranking below answers
-// the same question the dot color already visually implies, just made
-// explicit and ranked instead of left for the eye to infer.
 function outcomeScalar(tab, c) {
   if (c.dr_accuracy_pct !== null && c.dr_accuracy_pct !== undefined) return c.dr_accuracy_pct;
   const status = classifyStatus(c, tab.thresholds, tab.runMeta);
@@ -2554,16 +2190,6 @@ function outcomeScalar(tab, c) {
   return null; // stub -- no real score, excluded rather than guessed
 }
 
-// The direct answer to "why is this cluster red" -- a cluster label on its
-// own only ever described defect composition, never outcome, so a viewer
-// had no way to read the reason for a cluster's color straight off the
-// chart. Compares the cluster's own mean outcome (dr_accuracy_pct-first /
-// pass-fail-fallback, same as outcomeScalar) against the run's overall
-// scored mean. Returns null rather than a misleading number when either
-// side doesn't have enough scored cases to mean anything. Returns the raw
-// `mean` alongside the formatted `text` so callers (mergeClusterLabels) can
-// decide static-vs-hover-only by comparing against tab.umapColorThreshold
-// without re-parsing the string.
 function clusterOutcomeStat(tab, clusterPoints, allPoints) {
   const clusterScored = clusterPoints.map(p => outcomeScalar(tab, p.case)).filter(v => v !== null);
   const allScored = allPoints.map(p => outcomeScalar(tab, p.case)).filter(v => v !== null);
@@ -2575,7 +2201,6 @@ function clusterOutcomeStat(tab, clusterPoints, allPoints) {
   return { text: `${fmt(clusterMean, 0)}% avg accuracy (${deltaText})`, mean: clusterMean };
 }
 
-// Box size for a cluster callout's 1-2 lines of text, for placeLabel.
 function estimateCalloutBox(lines, fontSize = LABEL_FONT_SIZE) {
   const lineH = fontSize * 1.35;
   const w = Math.max(...lines.map(l => estimateTextWidth(l, fontSize))) + 10;
@@ -2583,12 +2208,6 @@ function estimateCalloutBox(lines, fontSize = LABEL_FONT_SIZE) {
   return { w, h, lineH };
 }
 
-// The direct answer to "which perturbations are causing the most error,
-// which are safest" -- correlates each varying severity dimension with
-// case outcome, ranked by |r|, so a viewer doesn't have to infer impact
-// indirectly from arrow direction vs. dot color. Requires at least
-// UMAP_MIN_CASES cases with a usable outcome; a dimension with no variance
-// in the scored subset is omitted rather than shown with a meaningless r.
 function computeAccuracyImpact(tab, points, varyingKeys) {
   const scored = points
     .map(p => ({ case: p.case, outcome: outcomeScalar(tab, p.case) }))
@@ -2605,11 +2224,6 @@ function computeAccuracyImpact(tab, points, varyingKeys) {
     .sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
 }
 
-// Small ranked bar chart, own cs-card + SVG/PNG export, same pattern as
-// renderUmapPanel/renderSeverityPanel. This is the panel's primary read --
-// placed above the UMAP scatter in the DOM -- since it answers "which
-// perturbation matters" directly rather than requiring the scatter's
-// structural arrows to be cross-referenced against dot color.
 function renderImpactRankingChart(tab, points, varyingKeys) {
   const impact = computeAccuracyImpact(tab, points, varyingKeys);
   if (!impact.length) return null;
@@ -2623,10 +2237,6 @@ function renderImpactRankingChart(tab, points, varyingKeys) {
   card.className = "cs-card";
   const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
 
-  // --color-text (the real, theme-adaptive primary-text token: near-white in
-  // dark mode, near-black in light), not --color-ink -- another token that,
-  // like --color-surface, isn't defined anywhere in the design-system CSS
-  // and silently rendered as literal black in both themes.
   const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-text)" });
   title.textContent = `Impact on accuracy — ${tab.runId}`;
   svg.appendChild(title);
@@ -2706,20 +2316,9 @@ async function renderUmapPanel(tab) {
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
 
-  // Impact-on-accuracy ranking renders first (if scoreable) -- it's the
-  // direct answer to "which perturbation matters," so it reads before the
-  // more exploratory structural scatter below.
   const impactCard = renderImpactRankingChart(tab, points, varyingKeys);
   if (impactCard) container.appendChild(impactCard);
 
-  // Three vertical bands in one SVG -- title / plot+cluster callouts /
-  // legend+caption -- so the exported file is self-explanatory on its own,
-  // with no separate on-screen-vs-export representation to keep in sync.
-  // The canvas is much wider than the point-plotting region itself: the
-  // inner region (PLOT_W) stays a centered, undistorted square-ish zone so
-  // the UMAP layout isn't stretched, while the generous side margins this
-  // creates are reserved for static (below-threshold) cluster callouts to
-  // dock into, rather than competing with the point cloud for room.
   const W = 900, TITLE_H = 30, PLOT_H = 340, FOOT_H = 46, PAD = 24;
   const H = TITLE_H + PLOT_H + FOOT_H;
   const PLOT_W = 480;
@@ -2731,9 +2330,6 @@ async function renderUmapPanel(tab) {
   const xCenter = (xMin + xMax) / 2, yCenter = (yMin + yMax) / 2;
   const px = v => plotCx + (v - xCenter) * scale;
   const py = v => plotCy - (v - yCenter) * scale; // flip: higher embedding-y renders higher on screen
-  // Static callouts route around each other by reading/writing this same
-  // array. Spans the full wide canvas (not just the inner plot) so the
-  // ring search can actually land them in the side margins.
   const placedLabelBoxes = [];
   const plotBounds = { x1: PAD, x2: W - PAD, y1: TITLE_H + PAD, y2: TITLE_H + PLOT_H - PAD };
 
@@ -2741,18 +2337,10 @@ async function renderUmapPanel(tab) {
   card.className = "cs-card";
   const svg = svgEl("svg", { class: "umap-scatter-svg", viewBox: `0 0 ${W} ${H}` });
 
-  // --color-text, same theme-token fix as the impact chart's title above --
-  // --color-ink was never a defined token.
   const title = svgEl("text", { x: W / 2, y: TITLE_H / 2 + 5, "text-anchor": "middle", "font-size": 13, fill: "var(--color-text)" });
   title.textContent = `Defect similarity (UMAP) — ${tab.runId}`;
   svg.appendChild(title);
 
-  // UMAP's own coordinate scale is arbitrary and unitless -- only relative
-  // distance between points is meaningful (see computeUmapEmbedding) -- so
-  // this frame is deliberately tick-less; numbers here would imply a
-  // precision that doesn't exist. Its only job is to signal "this is a 2D
-  // coordinate space," which the chart had nothing left to convey once the
-  // loading-vector arrows were removed.
   svg.appendChild(svgEl("line", { x1: plotX1, y1: plotY1, x2: plotX1, y2: plotY2, stroke: "var(--color-ink-faint)", "stroke-width": 0.75, opacity: 0.5 }));
   svg.appendChild(svgEl("line", { x1: plotX1, y1: plotY2, x2: plotX2, y2: plotY2, stroke: "var(--color-ink-faint)", "stroke-width": 0.75, opacity: 0.5 }));
   const xAxisLabel = svgEl("text", { x: (plotX1 + plotX2) / 2, y: plotY2 + 16, "text-anchor": "middle", "font-size": 9, fill: "var(--color-ink-faint)" });
@@ -2768,26 +2356,9 @@ async function renderUmapPanel(tab) {
 
   const tooltip = document.getElementById("chart-tooltip");
 
-  // Every cluster gets a description; only clusters whose mean accuracy
-  // falls below the same threshold already coloring the dots red are
-  // "bad" enough to warrant a permanent, export-visible callout. Everything
-  // else is still fully inspectable -- just via hover, not a standing box
-  // -- so the chart isn't maximalist by default while nothing is hidden.
   const clusterGroups = mergeClusterLabels(clusterEmbeddingPoints(points), points, varyingKeys, tab, px, py);
   const staticGroups = clusterGroups.filter(g => g.mean !== null && g.mean < tab.umapColorThreshold);
 
-  // Every cluster gets the same dashed boundary ellipse -- not just
-  // hover-only ones -- so a static callout's leader line always has a
-  // visible landing zone to point at, and there's no unexplained
-  // inconsistency between clusters that happen to fall on either side of
-  // the accuracy threshold. Drawn before the point dots so a dot directly
-  // under the cursor still wins (SVG hit-testing favors the topmost
-  // element); the broader region only catches hover elsewhere in the
-  // cluster's footprint. A padded bounding ellipse, not a precise convex
-  // hull -- consistent with this file's existing "lightweight heuristic"
-  // clustering approach, and good enough to be discoverable.
-  // Recorded per group so leader-line routing (below) can treat "every
-  // other cluster's footprint" as an obstacle to route around.
   const ellipseBoxByGroup = new Map();
   for (const group of clusterGroups) {
     const gx = group.points.map(p => px(p.x)), gy = group.points.map(p => py(p.y));
@@ -2800,10 +2371,6 @@ async function renderUmapPanel(tab) {
       fill: "none", stroke: "var(--color-ink-faint)", "stroke-width": 0.75,
       "stroke-dasharray": "3,3", opacity: 0.4,
     });
-    // Static groups already show their info permanently in the boxed
-    // callout -- a hover tooltip there would just duplicate it, so only
-    // hover-only groups get the interactive listeners (and the
-    // pointer-events needed to make an unfilled shape hit-testable).
     if (staticGroups.includes(group)) {
       svg.appendChild(region);
       continue;
@@ -2823,9 +2390,6 @@ async function renderUmapPanel(tab) {
     const { rgb, accuracy } = umapColorFor(tab, p.case, palette);
     const dot = svgEl("circle", {
       cx: px(p.x), cy: py(p.y), r: 2.25, fill: rgbCss(rgb), opacity: 0.85,
-      // --color-panel, not --color-surface -- the latter isn't defined
-      // anywhere in the design-system token CSS, so it silently fell back
-      // to SVG's initial fill/stroke value (literal black) in both themes.
       stroke: "var(--color-panel)", "stroke-width": 0.75,
     });
     if (accuracy !== null) dot.dataset.accuracy = accuracy;
@@ -2846,51 +2410,17 @@ async function renderUmapPanel(tab) {
     svg.appendChild(dot);
   }
 
-  // Dock side is a rank, not a comparison against the plot's own fixed
-  // center -- sort static groups by their own mean x and split at the
-  // median, so the leftmost half always docks left and the rightmost half
-  // always docks right *relative to each other*. Comparing each group only
-  // to plotCx (as earlier rounds did) breaks down whenever the point cloud
-  // as a whole sits off-center: two clusters that are both left-of-center,
-  // or both right-of-center, still need to land on opposite sides of each
-  // other if that's their actual left/right relationship.
   const groupMeanX = new Map(staticGroups.map(g => [g, g.points.reduce((a, p) => a + px(p.x), 0) / g.points.length]));
   const sortedByX = [...staticGroups].sort((a, b) => groupMeanX.get(a) - groupMeanX.get(b));
   const dockLeftSet = new Set(sortedByX.slice(0, Math.ceil(sortedByX.length / 2)));
 
-  // Static callouts dock at their assigned side margin, vertically level
-  // with the cluster itself -- an annotated-scatterplot layout, not a label
-  // pinned on top of the data. Always connected back to every cluster it
-  // represents with a leader line, since by design it's now always
-  // spatially separated from its cluster.
   for (const group of staticGroups) {
     const { w, h, lineH } = estimateCalloutBox(group.lines);
     const dockLeft = dockLeftSet.has(group);
     const dockX = dockLeft ? (PAD + w / 2) : (W - PAD - w / 2);
     const placed = placeLabel(w, h, dockX, group.idealY, placedLabelBoxes, plotBounds);
-    // Every other cluster's boundary is a leg-1 obstacle (own excluded);
-    // every other already-placed callout box is a leg-2 obstacle (own,
-    // just pushed by placeLabel above, excluded too) -- so a stacked pair
-    // of clusters routes around each other instead of assuming the fixed
-    // elbow shape happens to clear by luck.
     const interiorObstacles = [...ellipseBoxByGroup.values()].filter(b => b !== ellipseBoxByGroup.get(group));
     const marginObstacles = placedLabelBoxes.filter(b => b !== placed.box);
-    // Elbow-routed, not a single straight segment -- a direct line from
-    // centroid to a margin-docked box is nearly horizontal and spans the
-    // full plot width, guaranteeing it crosses any other cluster sitting at
-    // a similar height. leg 1 runs from the centroid straight to whichever
-    // inner-plot edge is nearer *to that centroid* (the only leg that can
-    // ever cross another cluster, and the shortest possible one), routed
-    // around any other cluster in its way; leg 2 stays entirely within the
-    // margin, routed around any other already-placed box. If this
-    // centroid's nearer edge doesn't match the side the box is docked on
-    // (a minority member of a merged group, rare), route via whichever
-    // margin band (top/bottom) is closer instead of cutting back across
-    // the interior -- and if this isn't the group's own anchor centroid
-    // (also only possible for a merged group's secondary members), leave
-    // the final approach a direct diagonal rather than routing it, since
-    // it's no longer axis-aligned; both are rare, bounded exceptions, not
-    // silently unhandled cases.
     for (const c of group.centroids) {
       const edgeLeft = c.x < plotCx;
       const edgeX = edgeLeft ? plotX1 : plotX2;
@@ -2912,9 +2442,6 @@ async function renderUmapPanel(tab) {
         "stroke-width": 0.5, "stroke-dasharray": "1.5,1.5", opacity: 0.5,
       }));
     }
-    // Boxed callout, not bare floating text -- legible against dots/gridlines
-    // regardless of how dense the point cloud underneath it is. --color-panel,
-    // same theme-bug fix as the dot stroke above.
     svg.appendChild(svgEl("rect", {
       x: placed.x - w / 2, y: placed.y - h / 2, width: w, height: h, rx: 3,
       fill: "var(--color-panel)", stroke: "var(--color-ink-faint)", "stroke-width": 0.5, opacity: 0.92,
@@ -2970,11 +2497,6 @@ async function renderUmapPanel(tab) {
   slider.oninput = () => {
     tab.umapColorThreshold = parseFloat(slider.value);
     valueLabel.textContent = `${tab.umapColorThreshold}%`;
-    // Cheap restyle only -- recolor dots and the legend gradient/caption in
-    // place rather than a full chart rebuild. Only dots colored by the
-    // continuous dr_accuracy_pct gradient carry data-accuracy;
-    // classifyStatus-colored dots use a different threshold (tab.thresholds)
-    // untouched by this slider.
     for (const el of svg.querySelectorAll("[data-accuracy]")) {
       el.setAttribute("fill", rgbCss(thresholdGradientColor(parseFloat(el.dataset.accuracy), tab.umapColorThreshold, palette)));
     }
@@ -3039,9 +2561,6 @@ function renderWorstList(tab, elId, real, field, unit) {
   }
 }
 
-/* ==========================================================================
-   View: Case grid
-   ========================================================================== */
 
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
@@ -3125,10 +2644,6 @@ function renderGrid(tab) {
   }
 }
 
-// Self-contained standalone HTML export of the grid exactly as currently
-// filtered/sorted on screen — reuses each card's already-baked thumbnail
-// data-URL (no re-rendering) and its hover-detail metrics markup, so the
-// file opens and reads correctly with zero network requests.
 function buildGridHtmlExport(tab) {
   const cards = [...document.querySelectorAll("#case-grid .cs-variant-card")];
   const rows = cards.map(card => {
@@ -3146,19 +2661,10 @@ function buildGridHtmlExport(tab) {
       </div>`;
   }).join("\n");
 
-  // Mirrors whichever theme the app is currently in -- previously hardcoded
-  // to one fixed dark palette regardless of isLightTheme(), so a light-mode
-  // export looked wrong opened standalone. Status-pill background colors
-  // stay constant across both -- already-saturated colored badges with
-  // light text, legible against either page background.
   const theme = isLightTheme()
     ? { bg: "#f5f7fa", text: "#0d1117", card: "#ffffff", thumbBg: "#e7ebf1", noThumb: "#6b7684" }
     : { bg: "#1b1e24", text: "#e8e6e0", card: "#242830", thumbBg: "#12141a", noThumb: "#888" };
 
-  // Same source of truth as the live badges and the UMAP chart
-  // (getStatusColorPalette(), reading --color-ok/--color-warn/--color-fail)
-  // instead of a separately hand-tuned hex palette -- baked in here since a
-  // standalone exported file has no access to the app's stylesheet.
   const palette = getStatusColorPalette();
 
   const html = `<!doctype html>
@@ -3191,16 +2697,9 @@ function buildGridHtmlExport(tab) {
   downloadBlob(new Blob([html], { type: "text/html" }), `${tab.runId}-grid.html`);
 }
 
-/* ==========================================================================
-   View: Case detail
-   ========================================================================== */
 
 let detailScene = null, detailCamera = null, detailRenderer = null, detailOrbit = null;
 let detailMeshGroup = null, detailMarkerGroup = null;
-// Bumped at the start of every renderDetail() call; async continuations check
-// it after each await and bail if a newer call has since started, so a
-// slow-resolving fetch for a case you've since navigated away from can't add
-// its mesh into a scene that's already showing a different case.
 let detailRenderToken = 0;
 
 function ensureDetailScene() {
@@ -3247,10 +2746,6 @@ async function renderDetail(tab) {
   const status = row ? classifyStatus(row, tab.thresholds, tab.runMeta) : "stub";
   const statusBadgeClass = { pass: "cs-badge--ok", near: "cs-badge--warn", fail: "cs-badge--fail", stub: "cs-badge--neutral" }[status];
   const statusLabel = { pass: "PASS", near: "NEAR", fail: "FAIL", stub: "STUB" }[status];
-  // cap_detected===false is a distinct outcome tier from pass/near/fail/stub:
-  // the algorithm returned success=true but on paradigm's degraded fallback
-  // (cylindrical) model, not a real hemisphere fit -- see parable/CLAUDE.md's
-  // "Validation metrics -- design".
   const capBadge = (row && row.cap_detected === false)
     ? `<span class="cs-badge cs-badge--warn" title="Cap detection fell back to the cylindrical model">CAP FALLBACK</span>` : "";
   document.getElementById("detail-status-badge").innerHTML =
@@ -3259,7 +2754,6 @@ async function renderDetail(tab) {
   if (detailMeshGroup) { detailScene.remove(detailMeshGroup); detailMeshGroup = null; }
   if (detailMarkerGroup) { detailScene.remove(detailMarkerGroup); detailMarkerGroup = null; }
 
-  // Mesh
   try {
     const geometry = await loadSTL(tab, `cases/${caseId}/perturbed_mesh.stl`);
     if (myToken !== detailRenderToken) return; // a newer case's renderDetail call has since started
@@ -3271,7 +2765,6 @@ async function renderDetail(tab) {
     detailScene.add(detailMeshGroup);
     detailOrbit.fitTo(center, radius);
 
-    // Overlay markers, once detail JSON is available
     const detail = await fetchCaseDetail(tab, caseId);
     if (myToken !== detailRenderToken) return; // check again after the second await
     if (detail && detail !== "unavailable") {
@@ -3286,8 +2779,6 @@ async function renderDetail(tab) {
           addAxisMarker(detailMarkerGroup, pr.recovered_origin, pr.recovered_axis, 0xff7a45, radius * 1.1);
         }
       }
-      // Not gated behind the GT/recovered overlay toggle -- this is mesh-quality
-      // inspection (does the mesh have discontinuities?), not a pose ground-truth overlay.
       const meshDiscontinuity = (detail.case.defect_report || {}).mesh_discontinuity;
       if (meshDiscontinuity && meshDiscontinuity.boundary_edges && meshDiscontinuity.boundary_edges.length) {
         addBoundaryEdgeHighlight(detailMarkerGroup, meshDiscontinuity.boundary_edges);
@@ -3299,7 +2790,6 @@ async function renderDetail(tab) {
       detailScene.add(detailMarkerGroup);
     }
   } catch (e) {
-    // no mesh (e.g. a harness-failure case with no case directory at all) — leave the viewport empty
   }
 
   if (myToken !== detailRenderToken) return;
@@ -3455,10 +2945,6 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
     ]);
     if (expectedToken !== undefined && expectedToken !== detailRenderToken) return; // a newer case is now showing
 
-    // Shared, symmetric-around-0 scale from BOTH heatmaps' own dr_min/dr_max
-    // -- what makes "baseline reads mostly neutral, perturbed pops with
-    // color" an honest comparison rather than an artifact of two
-    // independently-scaled color maps.
     const absMax = Math.max(Math.abs(perturbedHm.dr_min), Math.abs(perturbedHm.dr_max), Math.abs(baselineHm.dr_min), Math.abs(baselineHm.dr_max), 1e-6);
     const isLight = isLightTheme();
     const recoveredUrl = renderHeatmapThumbnailDataURL(heatmapGeometry(perturbedHm, absMax), isLight);
@@ -3481,50 +2967,18 @@ async function renderFieldComparisonCard(tab, caseId, expectedToken) {
   }
 }
 
-/* ==========================================================================
-   View: Generate form
-   ========================================================================== */
 
-// Single source of truth for the 8 sweepable perturbations (sweep_config.py's
-// PERTURBATION_FIELD_MAP).
-//
-// defaultMin/defaultMax are engineering-judgment starting points, NOT
-// measured breaking points -- picked to plausibly span from "should clearly
-// pass" to "likely breaks it" without wasting compute on an obviously-bad
-// extreme (e.g. rotation/translation/decimation extrapolate past the
-// single-run form's own "plausible scan" defaults; mesh-defect counts and
-// noise sigma follow the ranges described directly when this UI was
-// requested). Re-tune per perturbation once a first sweep's
-// threshold_crossing data shows where the real falloff is.
-//
-// fixedDefault holds the non-swept side of a two-axis perturbation (e.g.
-// sweeping mesh_discontinuity_count still needs *some* discontinuity size to
-// produce a visible discontinuity) -- a constant, not a user-facing field,
-// per the "too much control exposed" simplification. gaussian_surface_noise's
-// clip_mm=15 is a
-// correctness fix, not just a default: the perturbation's own built-in clip
-// is 2.0mm (config.py's GaussianSurfaceNoiseConfig) -- left at that while
-// sweeping sigma up to 10mm, every severity above ~2mm would get clipped
-// down to the same effective noise and the top of the curve would flatten
-// out meaninglessly. clip_mm has to scale with the intended sigma range.
 const SWEEP_PERTURBATIONS = [
   { key: "rotation", label: "Rotation", unit: "degrees", defaultMin: 0, defaultMax: 360, fixedDefault: {} },
   { key: "translation", label: "Translation", unit: "mm", defaultMin: 0, defaultMax: 150, fixedDefault: {} },
   { key: "mesh_decimation", label: "Mesh decimation", unit: "reduction (0-1)", defaultMin: 0, defaultMax: 0.8, fixedDefault: {} },
   { key: "mesh_discontinuity_count", label: "Mesh discontinuity count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
-  // Min can't be 0 for the two "length" perturbations: max_length_mm feeds
-  // MeshDiscontinuityConfig/MeshDuplicateBoundaryConfig, both of which reject
-  // max_length_mm<=0 ("must be positive", config.py) -- a zero-size discontinuity
-  // isn't a valid concept the way zero *count* is. minExclusiveZero flags
-  // this so validateSweepPerturbations catches a user-set Min of 0 with a
-  // clear message instead of a raw pydantic error from the server.
   { key: "mesh_discontinuity_length", label: "Max discontinuity size", unit: "mm", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
   { key: "mesh_duplicate_boundary_count", label: "Mesh duplicate boundary count", unit: "count", defaultMin: 0, defaultMax: 20, fixedDefault: { max_length_mm: 10 }, integer: true },
   { key: "mesh_duplicate_boundary_length", label: "Max duplicate boundary size", unit: "mm", defaultMin: 1, defaultMax: 40, fixedDefault: { min_count: 2, max_count: 2 }, minExclusiveZero: true },
   { key: "gaussian_surface_noise", label: "Gaussian surface noise", unit: "sigma (mm)", defaultMin: 0, defaultMax: 10, fixedDefault: { clip_mm: 15 } },
 ];
 
-// n evenly-spaced points from min to max inclusive (n===1 -> just [min]).
 function linspace(min, max, n) {
   if (n <= 1) return [min];
   const step = (max - min) / (n - 1);
@@ -3570,10 +3024,6 @@ function readPerturbationSweep(form, perturbation, resolution, replicates) {
   const min = parseFloat(data.get(`sweep_${perturbation.key}_min`));
   const max = parseFloat(data.get(`sweep_${perturbation.key}_max`));
   let levels = (Number.isNaN(min) || Number.isNaN(max)) ? [] : linspace(min, max, resolution);
-  // mesh_discontinuity_count/mesh_duplicate_boundary_count sweep an int field
-  // (min_count/max_count, config.py) via a model_copy(update=...) that
-  // skips validation -- a fractional linspace point would silently write a
-  // float into an int field, so these two perturbations must round.
   if (perturbation.integer) levels = levels.map(v => Math.round(v));
   return { enabled, min, max, levels, seeds_per_level: replicates, fixed_params: perturbation.fixedDefault };
 }
@@ -3587,8 +3037,6 @@ function readSweepGlobals(form) {
   };
 }
 
-// Live "~N cases, ~M min" readout so a Resolution/Replicates/range choice's
-// cost is visible before submitting, not discovered by waiting.
 const SECONDS_PER_API_CASE = 7; // paradigm/README.md's grid-free-backend Perf table, ~6.3-7.6s/invocation
 
 function updateSweepCostEstimate(form) {
@@ -3608,10 +3056,6 @@ function updateSweepCostEstimate(form) {
   el.textContent = enabledCount === 0 ? "Enable at least one perturbation to see an estimate." : text;
 }
 
-// Simplified validation: is there at least one enabled perturbation, and is
-// every enabled perturbation's range sane? Replaces the old per-perturbation
-// "levels" and profile validators now that ranges are two plain numbers
-// instead of a hand-typed list and profiles are gone.
 function validateSweepPerturbations(form) {
   const { resolution, replicates } = readSweepGlobals(form);
   if (resolution < 2) return "Resolution must be at least 2 (one point can't show a trend).";
@@ -3632,11 +3076,6 @@ function onRunTypeChange() {
   document.getElementById("field-num-cases").hidden = isSweep;
   document.getElementById("fields-single-perturb").hidden = isSweep;
   document.getElementById("fields-sweep-perturb").hidden = !isSweep;
-  // SweepConfig.paradigm defaults sdf_backend to "handrolled" (deterministic,
-  // trustworthy per-severity numbers matter most for a sweep) -- unlike
-  // RunConfig's "pysdf" default. Since the submitted config always sends an
-  // explicit value, the shared dropdown must track that or it silently
-  // overrides the sweep's own intended default.
   const sdfSelect = document.querySelector('select[name="sdf_backend"]');
   if (sdfSelect) sdfSelect.value = isSweep ? "handrolled" : "pysdf";
   if (isSweep) updateSweepCostEstimate(document.getElementById("generate-form"));
@@ -3749,7 +3188,6 @@ async function submitGenerateForm(e) {
 document.getElementById("generate-form").addEventListener("submit", submitGenerateForm);
 document.getElementById("btn-new-run-empty").addEventListener("click", () => navigateTo("__new__"));
 
-/* ── Run export/import wiring ─────────────────────────────────────────── */
 document.getElementById("btn-download-run").addEventListener("click", (e) => {
   const tab = activeTab();
   if (tab) exportRunArchive(tab, e.currentTarget);
@@ -3774,17 +3212,11 @@ document.getElementById("run-upload-input").addEventListener("change", async (e)
 renderMarginalSweepFields();
 document.getElementById("run-type-select").addEventListener("change", onRunTypeChange);
 
-// Live cost estimate: recompute on every input that affects it. chip-toggle
-// changes bubble as a "chip-toggle" custom event (delegated at the form
-// level so per-perturbation listeners aren't needed); plain inputs use "input".
 const generateFormEl = document.getElementById("generate-form");
 generateFormEl.addEventListener("chip-toggle", () => updateSweepCostEstimate(generateFormEl));
 generateFormEl.addEventListener("input", () => updateSweepCostEstimate(generateFormEl));
 generateFormEl.addEventListener("change", () => updateSweepCostEstimate(generateFormEl));
 
-/* ==========================================================================
-   Render dispatch
-   ========================================================================== */
 
 function render() {
   renderTabBar();
@@ -3817,9 +3249,6 @@ function render() {
   else if (mode === "detail") renderDetail(tab);
 }
 
-// Renders into #view-progress's own static child elements — never touches
-// view-overview/view-grid/view-detail's DOM, so once the run finishes and
-// mode switches to a real view, that view's expected elements are intact.
 function renderProgress(tab) {
   const p = tab.progress || { completed: 0, total: "?", current_case: null };
   const pct = (typeof p.total === "number" && p.total > 0) ? Math.round((p.completed / p.total) * 100) : 0;
@@ -3831,9 +3260,6 @@ function renderProgress(tab) {
 
 document.getElementById("btn-cancel-generation").addEventListener("click", cancelActiveRun);
 
-/* ==========================================================================
-   Wiring
-   ========================================================================== */
 
 document.getElementById("btn-goto-grid").addEventListener("click", () => navigateWithinActiveTab("grid"));
 document.getElementById("btn-back-to-grid").addEventListener("click", () => navigateWithinActiveTab("grid"));
@@ -3896,19 +3322,11 @@ document.getElementById("sort-select").addEventListener("change", e => {
   renderGrid(tab);
 });
 
-// Card thumbnails are static PNGs with the background color baked in at
-// render time (renderThumbnailDataURL), unlike the live case-detail Three.js
-// scene (which re-applies its background via its own theme-change listener
-// in ensureDetailScene). Re-rendering the grid re-triggers the lazy
-// IntersectionObserver thumbnail pipeline with the current theme.
 themeToggleEl.addEventListener("theme-change", () => {
   const tab = activeTab();
   if (tab && tab.view === "grid") renderGrid(tab);
 });
 
-/* ==========================================================================
-   Init
-   ========================================================================== */
 
 async function init() {
   if (!location.hash) {

@@ -1,39 +1,7 @@
-/* ==========================================================================
-   Content System — CSS Component Classes
-   Reads level-2 component tokens (--btn-*, --chip-*, --input-*, etc.)
-   with fallbacks so all components work even without brand tokens loaded.
-
-   Usage pattern:
-     <button class="cs-btn cs-btn--primary">Submit</button>
-     <span class="cs-badge">v1.2</span>
-     <div class="cs-card">...</div>
-     <label class="cs-input-group">
-       <span class="cs-input-label">Name</span>
-       <input class="cs-input" type="text">
-     </label>
-     <select class="cs-select">...</select>
-   ========================================================================== */
-
-
-/* ── Button ──────────────────────────────────────────────────────────────── */
-/*
- * Shape = brand (--btn-radius, padding, font-size) — consistent across all
- * button uses within a brand. These come from the compiled component-token
- * file vendored alongside this one (tokens/brands/compiled/); the upstream
- * build step that produces it is not part of this repo.
- *
- * Color = use-case — controlled via CSS custom property hooks. Variants set
- * these hooks; app-level CSS can override any of them with a more-specific
- * selector (e.g. .cs-btn.my-btn { --btn-text: ...; }).
- *
- * Color hooks:
- *   --btn-bg, --btn-text, --btn-border          (resting state)
- *   --btn-hover-bg, --btn-hover-text,           (hover overrides; each falls
- *   --btn-hover-border                           back to its resting hook)
- */
+/* Button, badge, card, and input group classes (cs-*). */
 
 .cs-btn {
-  /* Shape — brand tokens */
+
   display:         inline-flex;
   align-items:     center;
   gap:             6px;
@@ -48,7 +16,6 @@
   white-space:     nowrap;
   transition:      background .12s, color .12s, border-color .12s, opacity .12s;
 
-  /* Color — reads hooks with primitive token fallbacks */
   background:  var(--btn-bg,     transparent);
   color:       var(--btn-text,   var(--color-text, #111));
   border:      1px solid var(--btn-border, transparent);
@@ -66,8 +33,6 @@
   cursor:  not-allowed;
   pointer-events: none;
 }
-
-/* Variants — color hooks only, no shape overrides */
 
 .cs-btn--primary {
   --btn-bg:     var(--color-accent, #2457ff);
@@ -87,9 +52,6 @@
   --btn-hover-bg: var(--color-panel,  #f5f5f5);
 }
 
-/* Literal white, not a --color-* primitive reference — for buttons placed on
-   a fixed-dark surface (e.g. .cs-shelf) that shouldn't shift with the page's
-   light/dark theme, same reasoning as .cs-shelf's own literal colors. */
 .cs-btn--outline-white {
   --btn-bg:         transparent;
   --btn-text:       #fff;
@@ -102,9 +64,6 @@
   outline:        2px solid var(--color-accent, #2457ff);
   outline-offset: 2px;
 }
-
-
-/* ── Badge ───────────────────────────────────────────────────────────────── */
 
 .cs-badge {
   display:       inline-flex;
@@ -120,10 +79,6 @@
   letter-spacing: .02em;
 }
 
-/* Status variants — judgment-color overrides for pass/near-threshold/fail/
-   neutral readings (e.g. a case result, a health check). Two-class selector
-   (.cs-badge.cs-badge--ok) beats the base rule on specificity, same pattern
-   as .cs-btn's canonical variants. */
 .cs-badge.cs-badge--ok {
   color:        var(--color-ok,   #22c55e);
   border-color: var(--color-ok,   #22c55e);
@@ -141,20 +96,12 @@
   border-color: var(--color-rule,  #ddd);
 }
 
-
-/* ── Card ────────────────────────────────────────────────────────────────── */
-
 .cs-card {
   border-radius: var(--card-radius,  10px);
   padding:       var(--card-padding, 20px);
   background:    var(--color-panel,  #f5f5f5);
   border:        1px solid var(--color-rule, #ddd);
 }
-
-
-/* ── Input group ─────────────────────────────────────────────────────────── */
-/* Wraps a label + input into a single vertical unit.
-   Use <label> as the outer element for accessible association. */
 
 .cs-input-group {
   display:        flex;

@@ -1,35 +1,4 @@
-/* ==========================================================================
-   App chrome — shared page shell (grid + left rail), header, theme toggle,
-   and session-action row used by every Paralia viewer app (paradigm,
-   parable, ...). Reads level-2 --header-*/--theme-toggle-* tokens with
-   fallbacks so it works even without brand tokens loaded.
-
-   Usage pattern:
-     <body>
-       <aside>
-         <app-header app-title="para.digm" app-subtitle="workbench"
-           logo-src="public/Paradigm_Icon.svg"></app-header>
-         ...
-         <div class="footnote">...</div>
-       </aside>
-       <main style="position:relative">
-         ...
-         <theme-toggle></theme-toggle>
-       </main>
-     </body>
-
-   The .session-actions row (Sign out + Exit) is injected server-side by
-   Website/src/lib/wireViewerRoute.ts, immediately before <div class="footnote">
-   — its classes are documented here alongside the rest of the chrome even
-   though the markup itself never appears in an app's source HTML.
-   ========================================================================== */
-
-/* ── Page shell (grid + left rail) ──────────────────────────────────────── */
-/* Was hand-copied per-app; centralized here so new viewer apps get the same
-   shell for free. App-specific styles (widgets, stage, legend, etc.) still
-   live in each app's own <style> block — only the outer shell is shared. */
-
-* { box-sizing: border-box; }
+/* Viewer page shell, header, theme toggle, and session actions. */
 
 html, body {
   margin:     0;
@@ -72,24 +41,16 @@ body.light aside { border-top: 3px solid var(--color-accent); }
   line-height: 1.5;
 }
 
-/* ── Header / brand block ───────────────────────────────────────────────── */
-
 app-header {
   display:     flex;
-  align-items: flex-end;   /* anchor to a common bottom line instead of centering,
-                              so the header's bottom edge stays put regardless of
-                              how tall any given app's icon happens to render */
-  flex-wrap:   nowrap;     /* never drop to a second line */
+  align-items: flex-end;
+  flex-wrap:   nowrap;
   gap:         var(--header-gap, 9px);
-  height:      var(--header-logo-size, 22px);  /* fixes the row's footprint so its
-                                                   bottom edge is deterministic —
-                                                   see app-header .brand-logo below */
+  height:      var(--header-logo-size, 22px);
 }
 
 app-header .brand-logo {
-  width:       var(--header-logo-size, 22px);  /* width-driven: icons share a width
-                                                   but not a height, so size by the
-                                                   dimension that's actually consistent */
+  width:       var(--header-logo-size, 22px);
   height:      auto;
   flex-shrink: 0;
   display:     block;
@@ -116,9 +77,7 @@ body.light app-header h1 {
   color: var(--color-accent, #2457ff);
 }
 
-/* ── Theme toggle ────────────────────────────────────────────────────────── */
-/* position:absolute — the nearest positioned ancestor (typically the app's
-   <main> viewport panel) must set position:relative. */
+/* The nearest positioned ancestor must set position: relative. */
 
 theme-toggle {
   position:       absolute;
@@ -148,8 +107,6 @@ theme-toggle:focus-visible {
   outline-offset: 2px;
 }
 
-/* ── Session actions (sign-out + exit) ──────────────────────────────────── */
-
 .session-actions {
   display:       flex;
   gap:           var(--session-actions-gap, 8px);
@@ -157,10 +114,6 @@ theme-toggle:focus-visible {
   margin-bottom: 8px;
 }
 
-/* Only relevant once .session-actions is actually injected (hosted context) —
-   scoped to the adjacent-sibling case so an app's own base .footnote rule
-   (margin-top: auto) still floats it to the bottom correctly when viewed
-   raw/locally, without .session-actions present. */
 .session-actions + .footnote {
   margin-top: 0;
 }

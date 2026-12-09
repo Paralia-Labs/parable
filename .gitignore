@@ -1,4 +1,3 @@
-# Python artifacts
 __pycache__/
 *.py[cod]
 *.pyo
@@ -9,19 +8,15 @@ env/
 dist/
 build/
 .pytest_cache/
-
-# OS
+.ruff_cache/
+**/.claude/settings.local.json
 .DS_Store
 Thumbs.db
 
-# Generated run output (not source)
 runs/
-
-# Generated per-case meshes are binary and regenerable; the blanket rule
-# below covers them, with an explicit un-ignore for OpenLimbTT's vendored
-# input data (needed at runtime by generators/openlimbtt/model.py — this
-# bit a fresh Railway deploy once when it wasn't un-ignored, see git log)
 *.stl
 *.obj
 *.ply
+
+# Vendored OpenLimbTT input mesh, required at runtime.
 !parable/generators/openlimbtt/data/*.stl

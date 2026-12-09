@@ -1,31 +1,9 @@
 /**
- * theme-toggle — light/dark theme toggle button web component
+ * Custom element `<theme-toggle>`: switches the `light` class on `<body>`.
  *
- * Markup:
- *   <theme-toggle></theme-toggle>
- *   <theme-toggle default-theme="light"></theme-toggle>
- *
- * Attributes:
- *   default-theme  "dark"|"light"  Fallback used only when localStorage has no
- *                                  saved preference yet. Default: "dark".
- *   storage-key    string          localStorage key. Default: "paralia-theme".
- *                                  Shared across sibling apps on the same origin
- *                                  by design — one theme preference for the
- *                                  whole app suite, not per-app.
- *
- * Events (bubble):
- *   theme-change  →  detail: { theme: 'dark' | 'light' }
- *   Fired once on connect (so app-specific listeners can sync immediately)
- *   and again on every toggle. Apps with theme-reactive rendering (e.g. a
- *   3D scene) should still read the `.theme` property synchronously for
- *   their own initial render rather than relying solely on catching this
- *   event in time — see the `.theme` property below.
- *
- * Property:
- *   .theme  →  current 'dark' | 'light'
- *
- * Side effects: toggles a `light` class on <body>, persists to localStorage.
- * Does not touch any app-specific rendering — purely chrome/UI state.
+ * Attributes: `default-theme` ("dark" or "light", used when nothing is stored),
+ * `storage-key` (localStorage key, default "paralia-theme", shared by all apps).
+ * Fires bubbling `theme-change` with `detail: { theme }` on connect and on toggle.
  */
 class ThemeToggle extends HTMLElement {
   connectedCallback() {

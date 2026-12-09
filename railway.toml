@@ -1,8 +1,3 @@
-# Root Directory for this service should just be this repo's own root now —
-# the Dockerfile no longer needs a sibling paralia_sdk/ or paradigm/
-# directory in its build context (see Dockerfile's own comment), so this
-# file lives at the repo root and dockerfilePath is just "Dockerfile".
-
 [build]
 builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"

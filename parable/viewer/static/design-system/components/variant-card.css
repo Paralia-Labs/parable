@@ -1,28 +1,4 @@
-/* ==========================================================================
-   Content System — Variant Card
-   A single card in a variant/case gallery grid: fixed-ratio thumbnail on
-   top, a meta strip (id + status badges) below, a status-colored accent
-   bar on the left edge, and a hover overlay that replaces the thumbnail
-   with extra detail.
-
-   Styling only. This component does not source thumbnail content, populate
-   hover-detail values, decide the `data-status` value, or handle clicks —
-   all of that is the consuming app's job via the contract below.
-
-   Contract:
-     <div class="cs-variant-grid">
-       <div class="cs-variant-card" data-status="pass|near|fail|stub">
-         <div class="cs-variant-card__thumb">
-           <canvas></canvas> <!-- or <img>, app-supplied -->
-           <div class="cs-variant-card__hover-detail">...</div>
-         </div>
-         <div class="cs-variant-card__meta">
-           <span class="cs-variant-card__id">case_000042</span>
-           <span class="cs-badge cs-badge--fail">FAIL</span>
-         </div>
-       </div>
-     </div>
-   ========================================================================== */
+/* Variant gallery card: thumbnail, meta strip, status bar, hover detail. */
 
 .cs-variant-grid {
   display:               grid;
