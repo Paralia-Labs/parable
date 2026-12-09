@@ -1,212 +1,184 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Rules for all code, docs, and commits in this repository. These rules override any conflicting default behavior.
 
-## Commands
+## Git
 
-```bash
-# parable doesn't import paradigm's source at all — it's proprietary and
-# closed-source, not part of this repo. parable talks to it over HTTP via
-# paralia_sdk (github.com/Paralia-Labs/paralia_sdk, pulled in automatically).
-pip install -e .
+- Commit only when the user explicitly asks for a commit.
+- Never push. Never force-push, amend, rebase, or reset unless the user explicitly asks.
+- Never add co-author, signature, or "generated with" lines to commits or pull requests.
+- One logical change per commit.
 
-# mode="api" needs a paradigm batch API reachable — that's paradigm's own
-# deployment, outside this repo. Point parable at whatever instance you
-# have access to (defaults to localhost:8091 if unset):
-#   export PARADIGM_BATCH_API_URL=http://localhost:8091
-#   export API_INTERNAL_SECRET=dev
+### Commit message format
 
-# Run a synthetic-data generation batch
-parable run --config examples/basic_run.yaml
-# or: python -m parable.cli run --config examples/basic_run.yaml
+Conventional Commits 1.0.0 (https://www.conventionalcommits.org/en/v1.0.0/).
 
-# Try the real paradigm call path (vs. the default config's mode: stub) —
-# edit examples/basic_run.yaml's `paradigm.mode` to `api`, or copy it first.
-# Requires the batch API running locally (see above).
+```
+<type>(<scope>): <summary>
 
-# Review runs in the browser (Run overview -> Case grid -> Case detail),
-# with a tab per open run and a "+ Generate a run" form — no existing run
-# needed, --run/--config just pick which one opens as the first tab
-parable viewer
-parable viewer --run runs/dev_run
-parable viewer --config examples/basic_run.yaml
+<body>
 
-# Run the hosted API locally (same RunRegistry as `parable viewer`, FastAPI
-# transport instead of stdlib http.server — this is what's deployed to
-# Railway, not something you'd normally run yourself locally)
-pip install fastapi "uvicorn[standard]"
-API_INTERNAL_SECRET=dev uvicorn parable.io.api:app --reload --port 8090
+<footer>
 ```
 
-CI runs a `mode="stub"` end-to-end smoke test and a wheel-packaging check (`.github/workflows/test.yml`), but there is no unit test suite and no linter/formatter configured — see `TESTING.md` for what's untested and where to start, and `CONTRIBUTING.md` for what to check by hand before a PR.
+- `type`: one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
+- `scope`: the top-level component or package changed, lowercase (`paradigm`, `website`, `viewer`, `geometry`). Omit when the change spans several components.
+- `summary`: imperative mood, lowercase, no trailing period. Header line at most 72 characters.
+- `body`: optional. One blank line after the header. Wrap at 72 characters. States what changed and why, not how.
+- `footer`: optional. Breaking changes use `!` before the colon and a `BREAKING CHANGE: <description>` footer.
 
-## Architecture
+Example:
 
-Parable is a synthetic-test-data harness for the sibling `paradigm` project — it exists to generate cases with **known ground truth** (true origin, true axis, the exact PCA shape coefficients used) so paradigm's recovered values can be scored against something real, instead of eyeballing unlabeled patient scans. See the root `README.md` for the full data-flow diagram; the short version: generate a clean limb → perturb its pose → run paradigm → compare paradigm's recovered origin/axis against the perturbation's known ground truth → write everything to a per-case directory + a `manifest.csv` row.
+```
+fix(paradigm): reject meshes with fewer than four vertices
 
-**`runners/paradigm_adapter.py` is the only file that talks to paradigm** — every other module in this codebase is paradigm-agnostic. paradigm is a separate, proprietary, closed-source service; this repo never imports its code, only calls its network API through [`paralia_sdk`](https://github.com/Paralia-Labs/paralia_sdk)'s `ParadigmClient` (`client.run_pipeline(mesh, case_id=...)`) — same never-raises contract either way, a pipeline failure comes back as `success=False, failure_stage=...` rather than an exception. Geometry types/utilities (`Mesh`, mesh I/O, `align_mesh_to_world_z`) also come from `paralia_sdk.geometry` — generic, non-proprietary code, safe for this repo to depend on directly (see that package's own docs if you need the reasoning). `mode="stub"` (the config default) is not legacy scaffolding — it's the only way to exercise the rest of the harness (generation, perturbation, ground truth, manifest writing) without a paradigm batch API reachable at all; `mode="api"` genuinely calls it, and if the service is unreachable or the pipeline itself fails, every case just lands as `success=False` (`failure_stage="adapter"` for a transport failure, whatever stage paradigm reported for a pipeline failure) in the manifest rather than crashing, since the adapter never raises.
+Alignment divided by zero on degenerate input and returned NaN axes.
+```
 
-**`generators/openlimbtt/` is a license-sandboxed subpackage** — it contains OpenLimbTT-derived code and vendored data (a mean-shape STL, a PCA component matrix, a linear regression model) under CC BY-SA 4.0, scoped by its own `LICENSE`/`NOTICE.md`. That license does **not** apply to the rest of this repository. `generators/openlimbtt_adapter.py` (outside the sandbox) is the only file elsewhere that imports into it — don't add other code inside `generators/openlimbtt/`, and don't import from it anywhere except that one adapter file. The reconstruction math there fixed two real bugs found in the original OpenLimbTT script during porting (see the module docstring in `generators/openlimbtt/model.py`) — if you ever re-port from upstream, re-check for both.
+## Docstrings
 
-**OpenLimbTT's vendored data is meter-scale; everything else in this repo assumes millimeters.** `generators/openlimbtt/model.py::reconstruct()` converts once at the source (`recon = recon * 1000.0`, right after the PCA reconstruction, before the skin/bone split) — this is the single choke point that makes every downstream mm-labeled config value (`translation.max_abs_mm`, `gaussian_surface_noise.min_sigma_mm`/`max_sigma_mm`/`clip_mm`) and evaluation metric (`origin_error_mm`) correct. It's not a cosmetic convention: paradigm's real (non-stub) processing is hardcoded to mm-scale internally, so a meter-scale mesh would silently compute against the wrong resolution in `mode="api"`. If you ever touch `reconstruct()`, keep this multiply — don't re-patch the unit conversion downstream in individual perturbation functions instead (that was tried first for gaussian noise and reverted in favor of this source-level fix).
+### Python
 
-**Ground truth flows through, not around, the pipeline**: `types.py::GroundTruth` starts as the identity (`origin_before=(0,0,0)`, `axis_before=(0,0,1)` — true by construction, since `openlimbtt/model.py` aligns its output through paradigm's own `align_mesh_to_world_z` rather than asserting an axis convention) and gets updated by the one rigid-transform-shaped perturbation in the chain — `perturbations/pose.py` (rotation/translation) — with the actual applied transform (`origin_after`/`axis_after`/`transform_matrix_4x4`), plus the sampled `shape_pca_coefficients`. `perturbations/mesh_decimation.py`, `perturbations/mesh_discontinuity.py`, `perturbations/mesh_duplicate_boundary.py`, and `perturbations/gaussian_surface_noise.py` run after pose but do **not** touch ground truth — each is a non-rigid mutation (face-count reduction, topology discontinuities, duplicated patches, per-vertex noise respectively) with no meaningful `origin_after`/`axis_after` effect, so all four return `ground_truth` unchanged and record their own report shape instead. `cli.py::_run_one_case` assembles every stage's reports into one `defect_report`, nested by stage: `{"pose": {...}, "mesh_decimation": {...}, "mesh_discontinuity": {...}, "mesh_duplicate_boundary": {...}, "gaussian_surface_noise": {...}}`. `evaluation/metrics.py` compares paradigm's recovered values against `origin_after`/`axis_after` (post-pose), not the pre-perturbation identity — get this backwards and every metric is meaningless.
+Google style (https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings).
 
-**Case identity vs. run identity**: each case gets an independent `shape_seed`, `pose_seed`, `decimation_seed`, `mesh_discontinuity_seed`, `mesh_duplicate_boundary_seed`, and `noise_seed` — one per generation/perturbation stage — all derived from one `base_seed` via a single `master_rng = np.random.default_rng(cfg.base_seed)` in `cli.py::run_config`, drawn in that fixed order every case regardless of which perturbations are enabled (so enabling/disabling a stage never shifts another stage's seed). This is what makes a full run reproducible end to end. Don't introduce a second unseeded RNG anywhere in the generation/perturbation path, and don't reorder the seed draws.
-
-The bigger future scope (topology defects beyond `mesh_discontinuity.py`'s open-boundary discontinuities and `mesh_duplicate_boundary.py`'s duplicated patches — self-intersections, orphan fragments, boundary rim tilt — plus per-pipeline-stage evaluation metrics) is documented at [paralia.io/docs/parable](https://www.paralia.io/docs/parable) (it used to live in the root `README.md`'s "Where this is headed" section, which was removed when the deep narrative moved to the docs site) — none of it is built yet; don't assume `config.py`/`types.py` already support it beyond the fields that are actually there.
-
-## Adding a new perturbation type
-
-There are five perturbation functions today, chained cumulatively and entirely in memory in `cli.py::_run_one_case` (clean → posed → decimated → with_discontinuities → duplicated → noised = final mesh, written to `perturbed_mesh.stl` once at the end — see "Performance: perturbations run in memory" below), each a concrete precedent to copy from:
-
-- `perturbations/pose.py::apply_pose_perturbation` — rotation + translation, both rigid transforms composed into one `R`/`t` pair. This is the reference example for any *rigid*-transform-composable perturbation: compose onto the previous `transform_matrix_4x4`, update `origin_after`/`axis_after` accordingly.
-- `perturbations/mesh_decimation.py::apply_mesh_decimation_perturbation` — a **non**-rigid perturbation: reduces face count via the third-party `fast_simplification` library, no meaningful `origin_after`/`axis_after` effect.
-- `perturbations/mesh_discontinuity.py::apply_mesh_discontinuity_perturbation` — another non-rigid perturbation, and the current example of a perturbation reporting geometry the viewer renders directly (`boundary_edges`, a list of raw 3D coordinate pairs highlighted magenta in the case-detail 3D view — see the camera-framing note below for why coordinates, not vertex indices).
-- `perturbations/mesh_duplicate_boundary.py::apply_mesh_duplicate_boundary_perturbation` — a non-rigid perturbation, byte-for-byte the same randomized flood-fill algorithm as `mesh_discontinuity.py` but duplicating the selected faces' vertices (exactly coincident, no offset) instead of removing them; reports `duplicate_boundary_edges` the same way, highlighted cyan.
-- `perturbations/gaussian_surface_noise.py::apply_gaussian_surface_noise_perturbation` — a non-rigid perturbation: per-vertex noise has no meaningful `origin_after`/`axis_after`, so it returns `ground_truth` unchanged and records its own report shape instead.
-
-**Every perturbation config follows the same shape**: `enabled: bool` plus `min_*`/`max_*` fields — never a single fixed magnitude — with a `model_validator(mode="after")` enforcing `min <= max` and a sensible floor (usually `min >= 0`). See `GaussianSurfaceNoiseConfig`, `MeshDecimationConfig`, `MeshDiscontinuityConfig`, `MeshDuplicateBoundaryConfig`, and the `min_degrees`/`min_abs_mm` fields on `RotationConfig`/`TranslationConfig` in `config.py`. The perturbation function then samples once per case via `rng.uniform(config.x.min_*, config.x.max_*)` — never reads a fixed value directly — so every case in a run gets an independently sampled severity and a run can guarantee a non-trivial floor instead of risking a coincidentally-near-zero perturbation.
-
-**Every perturbation function follows the same signature — pure in-memory transform, no I/O**: `apply_x_perturbation(mesh: Mesh, ground_truth: GroundTruth, rng: np.random.Generator, config: PerturbationConfig) -> tuple[Mesh, GroundTruth, dict]`. This changed from an earlier `(input_mesh: Path, output_mesh: Path, ...) -> tuple[GroundTruth, dict]` shape that had every stage read its own STL file and write its own output file — see "Performance" below for why. When disabled, a perturbation returns `mesh, ground_truth, {}` unchanged (no I/O, not even a copy) — cheaper than the old read+write passthrough, and simpler.
-
-Adding another perturbation touches several files — here's the actual list, traced through the current code:
-
-1. **`config.py`** — add a new `XConfig(BaseModel)` following the `enabled` + `min_*`/`max_*` + range-validator pattern above, and a field for it on `PerturbationConfig`.
-2. **`perturbations/`** — add a new module with the `Mesh -> Mesh` signature above. **This is the real fork to make deliberately, not by default**: if the new perturbation is a rigid/affine transform, follow `pose.py`'s pattern (compose onto the previous `transform_matrix_4x4`, update `origin_after`/`axis_after`); if it isn't (topology mutation, non-uniform per-vertex effects, etc.), follow `mesh_decimation.py`/`mesh_discontinuity.py`/`gaussian_surface_noise.py`'s pattern (return `ground_truth` unchanged, own report shape). This is exactly the "per-stage evaluation" fork the roadmap at [paralia.io/docs/parable](https://www.paralia.io/docs/parable) already anticipates.
-3. **`types.py`** — add a `CasePaths` field for the new stage's mesh path (used only when `save_perturbation_intermediates` is on — see Performance) and a `*_seed` field on `SyntheticCase`.
-4. **`cli.py`** — `build_case_paths` gets the new intermediate path; `run_config` draws one more seed from `master_rng`, appended after the existing draws (never inserted in the middle — that would shift every later stage's seed); `_run_one_case` chains the new function into the in-memory pipeline (pass the previous stage's returned `Mesh` straight in, no path involved) and adds its report under its own key in the nested `defect_report` (`{"pose": ..., "mesh_decimation": ..., "mesh_discontinuity": ..., "mesh_duplicate_boundary": ..., "gaussian_surface_noise": ..., "your_new_stage": ...}`) — plus any flat scalar(s) worth a `manifest.csv` column, pulled from that stage's own report dict directly (not the nested `defect_report`) — and, if you want it debuggable in isolation, a `write_stl(your_stage_mesh, str(paths.your_stage_mesh))` call inside the existing `if cfg.shape.save_perturbation_intermediates:` block. This is a `manifest.csv` schema change, additive only (both viewer transports and `storage/io.py::append_manifest_row` are already generic to whatever keys are in the row dict).
-5. **`evaluation/metrics.py`** — only needs to change if the new perturbation should affect *scoring*, not just be recorded. A rigid-transform-composable perturbation is scored automatically once baked into `origin_after`/`axis_after`; a non-rigid one likely needs a wholly new metric, not a change to `evaluate_pose_recovery`.
-6. **`viewer/index.html`** — four separate spots, all client-side, all in this one file (use the mesh-decimation/mesh-discontinuity sections as the copy-paste template for each):
-   - The generate form (`#generate-form` markup + `buildRunConfigFromForm()`) — a `chip-toggle` plus a Min/Max numeric input pair (omit `data-on` on the chip if the new perturbation defaults `enabled=False`).
-   - `normalizeRow()` — parse the new manifest column(s).
-   - Grid filters/sort (`#controls-grid`'s `labeled-slider` pairs, wired via the generic `for (const [name, prop] of [...])` loop, + `applyFilters`/`applySort`'s comparator maps + the sort `<select>`'s options) — if it's the kind of thing you'd want to filter/sort the case grid by.
-   - Case detail's "Defect report" section (`renderDetailSections`) — reads `dr.your_new_stage.field_name` (nested by stage, not flat — e.g. `dr.pose.rotation_degrees`, `dr.mesh_discontinuity.boundary_edge_count`), each conditional on the key being present since the dict is genuinely partial depending on which perturbations were enabled for that run. If the new perturbation has geometry worth visualizing (like `mesh_discontinuity`'s boundary edges), report it as raw 3D coordinates, not vertex indices — `STLLoader` produces a non-indexed triangle soup client-side, so indices from the Python `Mesh` don't correspond to anything there.
-
-**What does *not* need to change**: `jobs.py::RunRegistry`, `viewer/server.py`, `io/api.py`, and `storage/io.py` are all perturbation-agnostic by design — they pass a `RunConfig`-shaped dict through pydantic validation and hand it to `run_config()` without ever inspecting perturbation-specific fields. If you find yourself editing any of those four for a new perturbation type, that's a sign the change has leaked somewhere it shouldn't have.
-
-## Validation metrics — implemented
-
-`parable`'s metrics/output model described below is built and verified (dual invocation, field
-self-consistency, sweep orchestration, and aggregation confirmed against real `paradigm` output on
-the `handrolled` backend; the viewer additions confirmed against real `heatmap.json` artifacts served
-through the actual data routes — see each subsection for what was and wasn't exercised end-to-end).
-Read this before touching any of it, so a change matches the reasoning behind the current shape
-rather than rediscovering (or accidentally contradicting) decisions already made.
-
-**Four metric families, and why each is the right shape.** *Pose recovery* — `evaluation/metrics.py::evaluate_pose_recovery` — has a hard, known-correct answer whenever `parable` applies a rigid pose transform to a shape it generated. One thing worth stating explicitly rather than leaving implicit: `math_utils.py::axis_angle_error_degrees`'s `abs()` treats an axis and its exact opposite as 0° error — an undirected-line metric, deliberate for a residual limb's proximal/distal axis (it has no clinically meaningful sign), not an oversight. *Field self-consistency* (`evaluation/field_metrics.py`) is the highest-value family — see below. *Determinism & backend comparison* (`evaluation/determinism.py`) is a reusable capability, not a one-off check — see below. *Structural success + accuracy scoring* replaces a binary pass/fail with three tiers (crash / degraded cap fallback / accuracy-scored success) — in a well-designed algorithm, crashes should be rare and concentrated at extreme severities, so the real signal lives in how accurate a *returned* result is, not in the crash rate. This is what makes the UMAP defect-similarity view (below) the actual payoff of the whole exercise: not "mean error is N mm" but "here is the cluster of defect combinations the algorithm handles, and here is where it falls off."
-
-**The `EvaluationResult` schema** (`parable/types.py`, built by `evaluation/metrics.py::evaluate_case`, replacing `evaluate_pose_recovery`'s bare-dict return as the per-case persisted shape — `evaluate_pose_recovery` itself is unchanged and still used internally):
+- Required on every module, public class, public function, and public method. Required on private functions with non-obvious logic.
+- Summary: one line, at most 80 characters, third-person verb ("Computes", "Returns", "Builds"), ends with a period.
+- `Args:` lists every parameter as `name: description`. Omit types; type hints carry them. State units (mm, rad, s).
+- `Returns:` describes the returned value. Omit when the function returns `None`. Describe tuple elements in order.
+- `Yields:` replaces `Returns:` for generators.
+- `Raises:` lists exceptions that are part of the interface.
+- Class docstrings describe what an instance represents. Public attributes go in `Attributes:`.
+- Module docstrings: one line describing the module's contents.
+- Optional detail after the summary: at most three lines, only for behavior a caller cannot infer from the signature.
 
 ```python
-@dataclass
-class EvaluationResult:
-    # always present
-    success: bool
-    failure_stage: str | None
-    failure_reason: str | None
-    runtime_seconds: float | None
-    cap_detected: bool | None          # degraded-fallback tier — from ParadigmResult.cap_detected,
-                                        # which paradigm_adapter.py reads off paralia_sdk's
-                                        # ParadigmRunResult.metrics
-    # pose family — present when the case includes pose perturbation
-    origin_error_mm: float | None
-    axis_error_degrees: float | None
-    # field family — present when a clean-baseline invocation ran (mode="api" + save_intermediates)
-    # and both runs succeeded
-    dr_rms_mm: float | None = None
-    dr_max_abs_mm: float | None = None
-    dr_p95_abs_mm: float | None = None
-    dr_accuracy_pct: float | None = None            # % of the U×V grid within a per-point tolerance
-    dr_spatial_breakdown: dict[str, float] | None = None  # {"distal":.., "shaft":.., "proximal":..} -- inline, not a file (3 floats)
-    dr_diff_grid_path: str | None = None             # pointer to a persisted (U,V) .npy array
-    dr_baseline_heatmap_json_path: str | None = None # pointer to the baseline invocation's own heatmap.json
-    # determinism/backend family — present only on sampled repeat-run cases
-    repeat_max_abs_diff_mm: float | None = None
-    repeat_bitwise_identical: bool | None = None
-    sdf_backend: str = ""              # always recorded — makes backend comparisons auditable
+def fit_cap_sphere(points: np.ndarray, min_point_count: int = 20) -> CapFit | None:
+    """Fits a sphere to the distal cap of an aligned residual-limb scan.
+
+    Args:
+        points: Scan vertices in the aligned frame, shape (N, 3), in mm.
+        min_point_count: Minimum downward-facing points required for a fit.
+
+    Returns:
+        The fitted sphere, or None when too few points qualify.
+
+    Raises:
+        ValueError: If `points` is not shaped (N, 3).
+    """
 ```
 
-Optional-field-heavy, matching `ParadigmResult`'s existing style — most cases won't have a repeat-run, stub-mode cases never have field metrics. The diff grid is persisted as `CasePaths.dr_diff` (`case_dir / "dr_diff.npy"`, via `storage/io.py::write_npy`) rather than inlined in `metrics.json`, keeping per-case JSON small. **Note both path fields are absolute filesystem paths** (useful for a local script reading `metrics.json` directly) — the viewer does **not** parse them into URLs; it constructs the relative `cases/<case_id>/paradigm_intermediates/<case_id>[_baseline]_heatmap.json` URLs itself from `case_id` alone, the same convention every other per-case fetch in `viewer/index.html` already uses.
+### JavaScript and TypeScript
 
-**Field self-consistency mechanics — corrected baseline definition.** `dr_accuracy_pct` (and the RMS/max/p95/spatial-breakdown numbers alongside it) compares `paradigm`'s `dr` output (`HeatmapResult.dr`, the deviation-from-liner field — the clinically-consumed deliverable, not `scan_radius`) between two invocations of the *same specimen*. **The baseline is the mesh after pose perturbation but before any non-invertible defect** — in `cli.py::_run_one_case`'s existing perturbation chain (`clean → posed → decimated → holed → duplicated → final_mesh`), that's the `posed` local variable, not `clean_mesh`. This is a correction from an earlier version of this design (which compared against the original pre-perturbation mesh and restricted the metric to pose-disabled cases): `paradigm` PCA-realigns every mesh to a canonical frame as its own first pipeline stage (`core/align.py`), so `dr` already lives in that canonical frame — comparing against `posed` isolates exactly the non-invertible defects' effect, and works whether or not pose perturbation is enabled for the run, since both invocations share whatever pose was applied. Both invocations run with identical `PipelineParams` (via `run_paradigm(..., sdf_backend=cfg.paradigm.sdf_backend)`, which builds `PipelineParams(sdf_backend=sdf_backend)` internally with every other field at paradigm's default — meaning `U`/`V` are always consistent between the two calls today, since neither is ever overridden), so the two `dr` grids are directly comparable point-for-point without resampling (`paradigm` always resamples onto a fixed structured `U×V` grid via sphere-tracing regardless of input mesh topology). The runner (`cli.py::_run_one_case`) does the dual invocation: the perturbed-mesh call (existing), then — only when `cfg.paradigm.mode == "api"`, the first call succeeded, **and at least one non-invertible perturbation actually had an effect** — a second `run_paradigm(mesh=posed, case_id=f"{case_id}_baseline", save_intermediates=True, ...)` call using the in-memory `mesh=` kwarg (no extra STL write). The "had an effect" gate (`non_invertible_applied = bool(decimation_report) or bool(mesh_discontinuity_report) or bool(mesh_duplicate_boundary_report) or bool(noise_report)`) matters, not just as an optimization: `parable`'s own default `PerturbationConfig` has every non-invertible perturbation disabled, so `posed` and `final_mesh` are byte-identical for a typical plain `parable run` — without the gate, the baseline call unconditionally doubled every `mode="api"` run's cost for a trivially-known zero-diff result, which combined with the `sdf_backend` default (below) once made ordinary runs catastrophically slow (a real regression, caught and fixed after the fact — see that paragraph). `evaluation/field_metrics.py::load_dr_grid`/`compute_field_metrics` read both `heatmap.json` artifacts and do the pure comparison math (verified directly against real `paradigm` output: identical-mesh baseline/perturbed pairs produce exactly `dr_rms_mm=0.0`/`dr_accuracy_pct=100.0`; a geometrically-different pair produces a nonzero, spatially-sensible diff). **Deferred, not implemented**: memoizing the baseline invocation across cases that share an identical `posed` mesh (relevant once `SweepConfig`'s blocked seeding — below — produces many cases that do) — implemented as one invocation per case today, correct but not yet cost-optimal for large sweeps.
+JSDoc (https://google.github.io/styleguide/tsguide.html#jsdoc).
 
-**Determinism & backend comparison as a reusable capability.** paradigm's `pysdf` backend has a confirmed non-deterministic RNG (per paradigm's own findings, out of scope here). **`config.py::ParadigmConfig.sdf_backend` defaults to `"pysdf"`** for a plain `RunConfig` run (fast, matches historical defaults) while `sweep_config.py::SweepConfig.paradigm` defaults to `"handrolled"` instead (deterministic — sweeps need trustworthy per-severity numbers more than raw speed). `parable`'s **viewer** generate form exposes `sdf_backend` as a user-facing dropdown regardless of either Python-side default, so a user can already choose per run. Override either config default explicitly in a YAML config (or the dropdown) if a specific run needs the other tradeoff. `evaluation/determinism.py::check_repeat_determinism` reuses a case's already-computed perturbed-mesh result as leg 1 and does exactly one more `run_paradigm` call as leg 2 (not a fresh pair), diffing `dr` grids (`max_abs_diff`, bitwise-identity via `np.array_equal`) — verified directly: two `handrolled` invocations on identical mesh/params are exactly bit-identical, confirming the backend's determinism claim empirically, not just by reading its docstring. Wired into `cli.py::_run_one_case` as a sampled check, gated by `EvaluationConfig.determinism_check_every_n_cases` (`None` = disabled, the default). The same machinery generalizes to backend/config trade studies (run identical cases through two `paradigm` configurations, e.g. `sdf_backend="pysdf"` vs. `"handrolled"`, and diff against ground truth the same way `dr_accuracy_pct` scores any other case) — `sdf_backend` is already a first-class config field, threaded through `run_paradigm`'s `sdf_backend` kwarg, so a future `pysdf`-vs-`handrolled` trade study is a config change, not new code; the trade study itself is not built — a separate future write-up, not groundwork every sweep needs to redo.
+- Required on every exported function, class, and custom element.
+- Same summary rule as Python.
+- `@param name - description` for every parameter. `@returns` unless the return is `void`.
+- In `.js` files, include types: `@param {number} radiusMm - ...`. In `.ts` files, omit types.
 
-**`SweepConfig` + `parable/evaluation/aggregate.py`.** `parable/sweep_config.py`: `SweepConfig`/`SeveritySweep` (pydantic), `PERTURBATION_FIELD_MAP` (sweepable perturbation name → which `PerturbationConfig` leaf + field(s) it drives), `expand_sweep(sweep) -> list[SweepCase]`. A swept "level" is applied by setting a perturbation's `min==max==level` (or the single scalar field, for the `mesh_discontinuity_length`/`mesh_duplicate_boundary_length` perturbations) via `leaf.model_copy(update=...)` — today's per-case `rng.uniform(min, max)` sampling then deterministically returns exactly `level`, so no perturbation code needed to change. **Seeding is blocked/paired**: `_seeds_for_slot(base_seed, seed_index)` uses `np.random.SeedSequence([base_seed, seed_index])` so every perturbation's marginal sweep, and every severity level within one perturbation, reuses the *same* `shape_seed`/`pose_seed`/`noise_seed`/etc. at a given `seed_index` — only the swept perturbation's magnitude changes across levels. **This was documented but not actually implemented until a later pass**: `expand_sweep` originally assigned `seed_index` from a single counter that incremented for every case, across every level and every perturbation, so no two cases ever actually shared a seed — verified empirically (a decimation sweep's `shape_seed` differed on every single case, including across levels of the same perturbation). Fixed by assigning `seed_index = replicate` (the `range(seeds_per_level)` index itself, not a running total) — confirmed by re-running the same trace: `shape_seed` now repeats identically across every level of one perturbation's sweep, and across every other perturbation's sweep at the same replicate slot too. This is also what makes the baseline-invocation memoization below possible — its precondition (cases sharing an identical seed tuple) didn't actually occur before this fix. `cli.py::run_sweep` reuses `_run_one_case` verbatim per case (it was already agnostic to `run_id`/`num_cases`/`base_seed`), adds 1 manifest column (`sweep_perturbation`; empty for a plain `RunConfig` run), and calls `evaluation.aggregate.write_aggregate(run_dir)` at the end — as does `run_config` now (see below). `parable sweep --config <path>` is the CLI entry point. Naming note: this concept was briefly called "family"/`families` in an earlier pass — renamed to `perturbations`/`PERTURBATION_FIELD_MAP`/`PERTURBATION_METRIC`/`sweep_perturbation` to match the rest of the codebase's existing term for a mesh change (`PerturbationConfig`, `apply_x_perturbation`), not introduce a second one.
+```js
+/**
+ * Maps a deviation value to an RGB color on the heatmap scale.
+ * @param {number} deviationMm - Signed radial deviation in mm.
+ * @param {number} rangeMm - Absolute value mapped to the scale ends.
+ * @returns {[number, number, number]} RGB components in [0, 1].
+ */
+```
 
-**"Realistic profiles" existed for one session and were removed.** An earlier pass added `RealisticProfile`/`ProfilePerturbationSpec`/`SweepConfig.profiles` — a hand-curated, named combination of ≥2 perturbations at fixed severities, requiring a hand-written `SweepConfig` YAML, that fed the operating-envelope chart exclusively. Working through what the chart was actually *for* (see below) showed this was unnecessary complexity: every case, plain-run or sweep, already records its own severity per perturbation and a `dr_accuracy_pct` whenever one applies — a "profile" was just a manually-curated subset of data every case already has. Deleted outright (no shim): `RealisticProfile`, `ProfilePerturbationSpec`, `SweepConfig.profiles`, `_leaf_config_for_profile`, `expand_sweep`'s profile-case loop, `SweepCase.sweep_profile_name`, the `sweep_profile_name`/`sweep_severity_json` manifest columns, `aggregate.py::build_profile_table`. If you see any of these names referenced elsewhere (old docs, a stale YAML), they no longer exist — combined-defect testing is just a normal `mode="api"` run with several perturbations enabled, which now feeds the UMAP chart directly.
+### Comments
 
-**Sweep cost, and why it dropped sharply — twice.** A sweep's wall-clock time is (invocation count) × (time per invocation), where a non-invertible-defect case costs 2 invocations (perturbed + baseline) and an invertible one (rotation/translation) costs 1. First drop: paradigm's `"handrolled"` backend got substantially faster on its own (~50s/invocation → **~6.3-7.6s/invocation**), no `parable`-side code changes required to benefit. Second drop, from fixing the blocked-seeding bug above and building the memoization it was supposed to enable (`cli.py::run_sweep`'s `baseline_cache`, keyed by `(shape_seed, pose_seed)`): a sibling case at the same replicate slot — same level, different perturbation, doesn't matter — now reuses an already-computed baseline instead of recomputing it, copying the cached `*_baseline_heatmap.json` into its own expected path (zero accuracy cost — it's a byte-identical result, not an approximation). Worked example: 2 non-invertible perturbations × 4 levels × 5 seeds/level = 40 cases. Before either fix: 80 invocations (2 per case) at ~50s ≈ **66 minutes**. After the grid-free backend alone: 80 invocations at ~7s ≈ **9 minutes**. After memoization too: only 5 *distinct* baseline computations exist in the whole sweep (one per replicate slot, shared across both perturbations and all 4 levels of each) — 40 perturbed + 5 baseline = 45 invocations ≈ **5.25 minutes**, a further ~44% cut on top of the backend speedup, at zero accuracy cost.
+- Names and docstrings document the code. Inline comments (`#`, `//`) are an exception.
+- An inline comment is allowed only when the code cannot state the reason: a non-obvious constraint, a workaround for an external defect, or a citation for a formula. One line.
+- When a comment describes what code does, rename a variable or extract a named function instead.
+- No section-divider comments, commented-out code, or TODOs. Track open work in issues.
+- No history: do not write "previously", "now", "no longer", "used to", "changed from". History belongs in git.
 
-`evaluation/aggregate.py`: `PERTURBATION_METRIC` maps each perturbation to the one metric its curve plots (`rotation→axis_error_degrees`, `translation→origin_error_mm`, every non-invertible perturbation `→dr_accuracy_pct` — a marginal sweep holds every other perturbation at zero/disabled, so e.g. rotation's `origin_error_mm` is structurally near-zero regardless of severity, hence one metric per perturbation, not both pose metrics for every perturbation). `clopper_pearson_upper(k, n)` — exact closed form at `k=0` (the rule-of-three-style bound already cited in CS02.2), Wilson-score closed form otherwise (no scipy dependency). `_case_severities(row)` builds a full 8-key severities dict directly from a manifest row's own recorded per-perturbation columns (`rotation_degrees`, `translation_mm` as vector magnitude, `decimation_reduction`, `mesh_discontinuity_count`/`mesh_discontinuity_avg_length_mm`, `mesh_duplicate_boundary_count`/`_avg_length_mm`, `noise_sigma_mm` — the two `_avg_length_mm` columns are `cli.py::_mean_actual_length_mm`'s mean of that case's individual discontinuities'/duplicate boundaries' `actual_length_mm`, not a max; the config's own `max_length_mm` ceiling is a separate, unrelated field on the perturbation's own report) — the single, authoritative source for "where does this case sit in perturbation-severity space," for *any* row, sweep or plain. `load_run_manifest` (renamed from `load_sweep_manifest` — it isn't sweep-specific anymore) reads `manifest.csv` and attaches this to every row. `build_aggregate`/`write_aggregate(run_dir)` write `runs/<run_id>/aggregate.json` unconditionally for every run: `perturbations` (per-perturbation `levels`/`threshold_crossing_severity`, sweep-only, empty `{}` for a plain run) and `cases` (`build_cases(rows, run_dir)` — a flat list of `{case_id, severities, shape_pca_coefficients, dr_accuracy_pct, dr_rms_mm, origin_error_mm, axis_error_degrees, success, cap_detected, failure_stage}`, one entry for *every* case regardless of whether it has a `dr_accuracy_pct` — this is the UMAP chart's data source, see below for why the filter was removed and why `shape_pca_coefficients` is fetched at all despite not currently feeding the chart's position). `build_cases` now takes `run_dir` too, not just `rows`: `shape_pca_coefficients` lives nested in each case's own `case.json` (`ground_truth.shape_pca_coefficients`), not in `manifest.csv`, so it's the one field here that needs a per-case file read (`load_case_ground_truth`, mirroring the existing `load_case_metrics` pattern) rather than coming from the already-parsed manifest row. `parable aggregate --run <dir> [--threshold metric=value]` recomputes it standalone. Verified against a real stub-mode sweep: per-level statistics and `threshold_crossing_severity` correct, graceful `null`-valued levels for the noise perturbation (stub mode has no real `dr`, so `dr_accuracy_pct` is `None` everywhere — `compute_level_stats` filters `None`s out rather than crashing on them); separately verified a `mode="api"` plain run now also produces a populated `cases` list with real per-case severities and `dr_accuracy_pct`.
+## Naming
 
-**Pre-registered predictions**: documented as optional/deliberately-manual in the original design; **not implemented** — no code reads or writes a predictions file. If a narrative beat wants a "prediction vs. result" comparison, it still needs a small, human-authored file (per perturbation: predicted first-failure severity + one-sentence mechanism hypothesis) committed *before* the sweep it's checked against is run — this only has epistemic value if genuinely pre-registered, so it's deliberately left as a manual step rather than scaffolded.
+Python: PEP 8 and Google Python Style Guide section 3.16 (https://google.github.io/styleguide/pyguide.html#316-naming).
+JavaScript/TypeScript: Google TypeScript Style Guide, Naming (https://google.github.io/styleguide/tsguide.html#naming).
 
-**Viewer additions** (`viewer/index.html`), all additive to the existing three-level nav: `loadRunData` fetches `aggregate.json` alongside `manifest.csv`/`run_meta.json` (`tab.aggregate`, populated whenever the fetch succeeds — `write_aggregate` runs for every run now, not just sweeps). A **severity-curve panel** at Run Overview (`renderSeverityPanel`) — one hand-rolled inline-SVG chart per perturbation (mean line, ±SE band, dashed threshold line, crossing-point marker), built entirely from `aggregate.json`'s `perturbations`, no client-side stats recomputation; gated on `tab.aggregate.is_sweep` (sweep-only — a plain run drew one severity per perturbation, not a range, so there's no dose-response curve to plot). A **UMAP defect-similarity chart** (`renderUmapPanel`) — gated independently, on whether `tab.aggregate.cases` has any entries, so it shows for *any* run type. This replaced an earlier parallel-coordinates chart (`renderEnvelopePanel`/`renderParallelCoordinates`, deleted) — if you see either name referenced elsewhere, it no longer exists.
-
-One point per case, position computed by `computeUmapEmbedding` via `umap-js` (loaded from a CDN, `import { UMAP } from "https://esm.sh/umap-js@1.3.3"` — client-side by design, avoiding a new Python dependency and any run-generation slowdown) over `umapFeatureVector(c)`: **defect severities only** (rotation, translation, decimation, discontinuities, duplicate boundaries, noise via `SEVERITY_KEYS`/`SEVERITY_LABELS`), each dimension z-scored across the run first (`standardizeFeatures`) so no single perturbation's raw scale dominates the distance metric. **`shape_pca_coefficients` is deliberately excluded from position, despite being available on every case in `aggregate.json`** — measured directly against real case data: after z-scoring, the 32-dim anatomy block still carries **16× the total variance** of the ~8-dim severity block (z-scoring equalizes each dimension's own scale, not how many dimensions each concept gets), so including it made UMAP cluster "which random anatomy a case happened to draw" rather than "how the algorithm handles different defects" — the actual point of this chart. Don't add it back to the feature vector without re-reading this paragraph; if a future need genuinely wants anatomy-similarity, give it its own separate embedding rather than remixing it into this one. `UMAP_SEED` feeds a hand-rolled deterministic PRNG (`mulberry32`) into UMAP's `random` option — without a fixed seed, UMAP's stochastic optimization reshuffles point positions on every reload, defeating "read the chart by seeing how points cluster."
-
-Color: `umapColorFor` — `dr_accuracy_pct` via the existing `thresholdGradientColor(value, threshold)` continuous gradient (red at 0% → yellow at the threshold → green at 100%) where a case has one, falling back to the grid's own categorical `classifyStatus` pass/near/fail/stub coloring where it doesn't (rotation/translation-only cases score by origin/axis error instead of `dr_accuracy_pct`; `mode="stub"` has no real score at all). The `<input type="range">` accuracy-threshold slider recolors dots live via each dot's `data-accuracy` attribute (cheap restyle, no chart rebuild); only continuous-gradient dots carry that attribute, since categorical-fallback dots use a different, unrelated threshold (`tab.thresholds`).
-
-**Cluster callouts** (`clusterEmbeddingPoints`/`describeCluster`) make the embedding *interpretable* rather than just an abstract scatter — a hand-rolled DBSCAN-style connected-components grouping over the 2D embedding (no library; `eps` derived adaptively from this run's own median nearest-neighbor distance, a lightweight heuristic, not a validated clustering algorithm choice), then for each cluster a z-score of its mean against the full run's mean/std per severity dimension picks the 1-2 dimensions that most distinguish it, rendered as e.g. "high rotation, low noise."
-
-**Cluster detection and labeling.** `clusterEmbeddingPoints` is a hand-rolled DBSCAN-style connected-components grouping over the 2D embedding (no library) — `eps` = 2.5× this run's own median nearest-neighbor distance, minimum cluster size `Math.max(4, Math.round(n * 0.04))` (scales with run size). Both are tuned starting estimates, not derived from a proper density analysis — if clusters ever look wrong for a new dataset's density shape (over-fragmented, or too coarse), these two constants are where to look first. `describeCluster` picks the 1-2 severity dimensions that most distinguish a cluster (z-score of its mean against the run's overall mean/std) for the composition label (e.g. "high rotation, low noise"); `clusterOutcomeStat` adds a second line stating *why* it's red or green (e.g. "71% avg accuracy, 19pts below run avg"), reusing the same `dr_accuracy_pct`-first/`classifyStatus`-fallback precedence as `computeAccuracyImpact` below. `mergeClusterLabels` pools any remaining exact-duplicate-label sub-clusters into one before computing that stat.
-
-**Static vs. hover-only callouts.** Clusters are partitioned by `group.mean < tab.umapColorThreshold` (the same cutoff already coloring dots red/yellow/green): below-threshold clusters get a permanent two-line boxed callout (SVG/PNG-exported); everything else is hover-only — a padded bounding ellipse (not a precise convex hull, same lightweight-heuristic posture as the clustering itself) wired to the shared `#chart-tooltip`, drawn before the point-dot loop so a dot directly under the cursor still wins hit-testing. The canvas is wide (`W=900`) with the actual plotted region (`PLOT_W=480`) centered and the surrounding margins reserved entirely for docked callouts — static callouts dock at the nearer side margin rather than sitting on the data, connected back by a leader line. Dock side is rank-based (`staticGroups` sorted by mean x, lower half left / upper half right) so left/right assignment stays consistent regardless of where the point cloud as a whole sits, not compared independently to a fixed plot center. Leader lines are elbow-routed (one leg from centroid to the nearer plot edge, one leg within the margin to the callout) and obstacle-aware — `segmentBox`/`routeOrthogonalPath` insert a jog around any cluster ellipse or already-placed callout box a straight leg would otherwise cross, reusing `placeLabel`'s own collision test. A simple tick-less L-shaped frame labels the two axes `UMAP-1`/`UMAP-2` — UMAP's coordinate scale is arbitrary and unitless (only relative distance is meaningful), so numeric ticks would imply a precision that doesn't exist.
-
-**Point separation** is controlled by `computeUmapEmbedding`'s `minDist` (`0.65`) and `spread` (`1.3`, UMAP's paired dispersion parameter) plus marker radius (`2.25`) — these decompress points UMAP would otherwise pack tightly within a neighborhood; all three are tunable starting estimates, not derived values, if a chart ever reads as too cluttered or too sparse.
-
-**Gotcha: undefined CSS custom properties fail silently.** Two chart elements once referenced `var(--color-surface)`/`var(--color-ink)`, neither actually defined anywhere in the design tokens — an undefined custom property falls back to its initial value (literal black) rather than erroring, so both looked identically black in both themes until traced down. If a chart element ever doesn't respect the light/dark toggle, don't guess at the one spot reported — grep every `var(--color-*)` used in `viewer/index.html` against every token actually defined in `design-system/tokens/` and fix all mismatches at once; this bug recurred once specifically because only the reported element was checked the first time.
-
-**Impact-on-accuracy ranking** (`computeAccuracyImpact`/`renderImpactRankingChart`) answers "which perturbation is riskiest" for *any* run, not just sweeps — the severity-curve panel (dose-response curves) only renders when `isSweep`, so a combined/plain run had no chart-level answer to this otherwise. `outcomeScalar` gives every case one 0-100 "how good was this" number (same precedence as `umapColorFor`'s coloring, reused directly by `clusterOutcomeStat` above); `computeAccuracyImpact` correlates each varying dimension against that scalar (`pearsonCorrelation`), sorted by `|r|`. Rendered as a ranked bar chart placed above the UMAP scatter — the panel's primary, direct read; the scatter is the secondary, exploratory "do defect combinations cluster into failure modes" view.
-
-Every element of this panel — title, tooltips, callout boxes, leader lines, legend, ranking chart — is a native SVG element inside its own `<svg>`, not an HTML overlay, so `downloadSvgAsFile`/`downloadSvgAsPng` capture all of it automatically with no separate export-only code path to keep in sync.
-
-A **field-comparison card** at Case Detail (`renderFieldComparisonCard`, gated on `metrics.dr_accuracy_pct`): fetches the case's own perturbed and baseline `heatmap.json` by constructing their relative URLs from `case_id`, builds vertex-colored `BufferGeometry`s with an unlit material (so heatmap color reads correctly regardless of orbit angle), colored with a diverging scale symmetric around 0, rendered as static baked thumbnails plus a shared colorbar legend and spatial-breakdown tile. A **determinism card** (gated on `metrics.repeat_bitwise_identical`) and a **cap-detection badge** (`metrics.cap_detected === false` → "CAP FALLBACK") sit alongside the existing PASS/NEAR/FAIL/STUB badge. **Not implemented**: a backend/config comparison view (still just an idea).
-
-**Open decisions that aren't purely engineering — still open.** The acceptance threshold(s) — both `EvaluationConfig.dr_tolerance_mm` (the per-point tolerance inside `dr_accuracy_pct`, currently a placeholder `1.0`) and `aggregate.py::DEFAULT_THRESHOLDS` (`dr_accuracy_pct: 90.0`, `axis_error_degrees`/`origin_error_mm: 5.0`) — are clinical/engineering tolerances, not derivable from code, and remain explicitly labeled placeholders/assumed values in the code comments. Source real numbers, or keep them labeled as assumed — either is defensible; silent, undocumented defaults are not. Population scope (OpenLimbTT is transtibial-only, single source) stays a stated bound on the anatomical claim. Unit-detection is a separate future `paradigm` feature.
-
-## Performance: perturbations run in memory, `paralia_sdk`'s mesh I/O is vectorized
-
-Profiling a single case (full write-up lives in Paralia's internal design-rationale history, not in this repo) found that **73% of per-case time was spent in the old in-process paradigm mesh writer**, specifically its per-triangle `_face_normal`/`np.cross` calls — not in any perturbation's own math. Two fixes, both provably output-preserving (verified byte-identical / value-identical against the old code, not just "similar"):
-
-- **`cli.py::_run_one_case` owns all mesh I/O now; perturbation functions don't touch disk.** The clean mesh is read once (returned directly by `generators/openlimbtt_adapter.py::generate_clean_limb` alongside the PCA coefficients, not re-read from the file it just wrote) and the final mesh is written once, instead of every one of the five stages reading its input STL and writing its output STL. `shape.save_perturbation_intermediates: bool = False` (in `config.py::ShapeConfig`) opts back into writing every stage's mesh (`perturbed_pose.stl`, `perturbed_decimation.stl`, `perturbed_mesh_discontinuity.stl`, `perturbed_mesh_duplicate_boundary.stl`) for debugging one stage in isolation — mirrors the existing `save_bone_mesh`/paradigm's own opt-in-artifact convention.
-- **`paralia_sdk.geometry`'s binary STL reader/writer is vectorized** (numpy structured-array I/O instead of a per-triangle `struct.pack`/`struct.unpack` loop with one `np.cross` call per triangle) — see that package's own source if you ever touch STL I/O again; re-verify byte-identity against the old per-triangle approach if you do.
-
-Combined, these took a 10-case `mode="stub"` run from ~17.5s to ~2.2s measured locally, with confirmed linear scaling to 50 cases (~6.5s). `mesh_discontinuity.py`'s own growth-loop algorithm was also optimized (O(1)-amortized frontier pop via swap-with-last instead of rebuilding `list(frontier)` from a `set` every growth step, plus rejection sampling instead of an O(n_faces) candidate-list rebuild per discontinuity) and `_build_face_adjacency` was vectorized (one numpy sort instead of ~3×n_faces individual dict inserts) — both real but much smaller contributors than the two fixes above; profiling showed `mesh_discontinuity`'s own cost wasn't the bottleneck even at aggressive settings (8 discontinuities, 80mm max length), which is why it's listed last. **Parallelizing case generation across CPU cores was deliberately deferred** — highest ceiling for large batches, but touches the live progress/cancel logic shared with the web viewer's job queue (`jobs.py::RunRegistry`), which needs its own careful testing pass.
-
-**Review viewer** (`viewer/`, served by `parable viewer`): a 3-level app (Run overview → Case grid → Case detail) with a tab per open run, pure client-side vanilla JS + Three.js. Two additive fields exist purely to support it: `manifest.csv`'s `runtime_seconds` column, and a `run_meta.json` sidecar (`paradigm_mode`, written once per run) — neither is read by anything in the generation/evaluation pipeline itself. Status classification (pass/near-threshold/fail/stub) lives entirely in the viewer's JS, not in Python. Stub-mode runs and harness-level failures (`failure_stage == "harness"`, no case directory written at all) are excluded from overview statistics since they aren't real algorithm performance.
-
-**Case-detail camera framing** (`viewer/index.html`'s `computeFit()` and `makeOrbit().fitTo()`): the floor guards on both (`Math.max(1e-6, ...)` and `Math.max(1e-3, ...)`) exist only to protect against a literal zero-size/zero-radius mesh — don't raise them back toward "1" or "10" as a quick fix if a mesh ever looks too small in the case-detail view. A real mesh's bounding radius can legitimately be well under 1 in whatever unit the mesh is in, and a camera-distance floor sized for a "normal hundreds-of-units" mesh will silently force every case-detail view to frame a sphere several times bigger than the actual mesh — this is exactly what happened before `model.py::reconstruct()`'s mm-scale fix above, and it was traced to these two floors specifically, not the viewport's CSS size or the zoom multiplier (both were tried first and were red herrings).
-
-## Web backend (generation from the browser, local + hosted)
-
-Generation is triggerable from the browser as well as the CLI. One shared implementation, two transports:
-
-- **`cli.py::run_config(cfg, on_progress=None, should_cancel=None) -> Path`** is the extracted core generate→perturb→paradigm→evaluate loop. `run()` (the CLI entrypoint, loads a YAML config) is now a thin wrapper around it. `on_progress(completed, total, case_id)` fires after every case; `should_cancel()` is polled once *before* each case starts (not mid-case — see the delete()/race note below). This is what lets a live job queue drive the exact same generation code the CLI does, without a YAML file on disk.
-- **`jobs.py::RunRegistry`** is the *only* place job queueing/progress/cancellation/deletion lives — both transports below wrap it unchanged; never re-implement any of this logic in either transport. One background worker thread drains an internal queue one job at a time (one generation at a time, everyone else queues — mirrors paradigm's single `asyncio.Lock()` compute-serialization). Bound to one `output_root` per registry instance (a directory of run subfolders, each containing `manifest.csv`/`run_meta.json`/`cases/*`).
-- **`viewer/server.py`** — local devserver (stdlib `http.server`, no new dependency). Serves the viewer app at `/`, a run's data at `/data/<run_id>/<path>` (**note the `<run_id>` segment** — this used to be a single fixed `/data/<path>` before multi-run support existed), and the API below at `/api/*`. `RunRegistry`'s `output_root` is `runs/` by default, or whatever `--run <path>`/`--config <path>` resolves to the *parent* of (those flags only pick which run opens as the first tab — the server still lists/generates against the whole `output_root`).
-- **`io/api.py`** — hosted FastAPI transport: shared-secret auth (`X-Internal-Secret` header checked against `API_INTERNAL_SECRET` env var, `secrets.compare_digest`), CORS restricted to `ALLOWED_ORIGINS`, `docs_url=None`. Same `RunRegistry`, just FastAPI routing instead of stdlib `http.server`, and `output_root` is an ephemeral scratch directory (`PARABLE_RUNS_DIR` env var, defaults to a temp dir) instead of `runs/`.
-
-**API surface** (identical shape on both transports — local paths shown; `io/api.py` uses the same paths without the leading `/api` since it's a dedicated service, not sharing an origin with static files):
-
-| Local (`server.py`) | Hosted (`io/api.py`) | What |
+| Kind | Python | JS/TS |
 |---|---|---|
-| `GET /api/initial-run` | *(n/a — local-only concept)* | which run_id, if any, `--run`/`--config` resolved to open as the first tab |
-| `GET /api/runs` | `GET /runs` | list all runs (on-disk + in-flight), each `{run_id, status, completed, total, current_case, error, paradigm_mode, created_at}` |
-| `POST /api/runs` | `POST /runs` | body = partial `RunConfig` JSON (see `config.py`); enqueues, returns `{run_id}` immediately — **never blocks**, even for a multi-minute `mode="api"` run |
-| `GET /api/runs/<id>/status` | `GET /runs/<id>/status` | poll target for progress (the viewer polls every ~1.5s while queued/running) |
-| `POST /api/runs/<id>/cancel` | `POST /runs/<id>/cancel` | sets a flag `run_config()`'s `should_cancel()` picks up before the next case |
-| `DELETE /api/runs/<id>` | `DELETE /runs/<id>` | see the race note below before touching this |
-| `GET /api/runs/<id>/data/<path>` (i.e. `/data/<id>/<path>`) | `GET /runs/<id>/data/<path>` | `.csv`/`.json`/`.stl` only, path-containment checked — this is what the viewer's `fetch()`/`STLLoader` calls hit |
+| Module / file | `lower_with_under.py` | `kebab-case.js`; Astro components `PascalCase.astro`; Astro pages `kebab-case.astro` |
+| Class, type, exception | `CapWords` | `UpperCamelCase` |
+| Function, method | `lower_with_under` | `lowerCamelCase` |
+| Variable, parameter, attribute | `lower_with_under` | `lowerCamelCase` |
+| Constant | `CAPS_WITH_UNDER` | `CONSTANT_CASE` |
+| Internal | `_leading_underscore` | not prefixed; do not export |
 
-**Hosted deployment**: `Dockerfile` + `railway.toml` at this repo's root deploy `io/api.py` as its own standalone service — no sibling-directory build context needed, since `paralia_sdk` installs directly from its own public repo during the build (see both files' own comments for the reasoning). It's deliberately a separate service from anything paradigm-side runs, generation can take many minutes and would otherwise stall unrelated work sharing the same process/queue.
+Rules:
 
-**Any new vendored binary asset needs an explicit `.gitignore` un-ignore rule, checked before you assume it's committed.** This repo's `.gitignore` has a blanket `*.stl`/`*.obj`/`*.ply`/etc. rule meant for *generated* per-run output (`runs/*/cases/*/perturbed_mesh.stl`) — it doesn't distinguish those from vendored *input* data that happens to share an extension. `generators/openlimbtt/data/Mean-Limb.stl` hit exactly this once: it was gitignored, so it was never actually committed, and every local dev/test session worked fine anyway because the file was already sitting on disk from before the rule mattered — only a real fresh `git clone` exposed it, as a 100%-reproducible `ENOENT` on every single case. If a new perturbation vendors its own reference data (another mesh, a lookup table, anything with an extension in that blanket-ignore list), add a matching `!parable/generators/.../<file-or-pattern>` un-ignore line and confirm with `git ls-files -- <path>` that it's actually tracked — don't just trust that it exists locally.
+- Names describe the value's meaning. Length scales with scope: a module-level name is longer than a three-line loop variable.
+- No abbreviations. Do not drop letters from words (`msg`, `cfg`, `idx`, `pts`, `res`). Allowed exceptions: `id`, `api`, `url`, `http`, `json`, `io`, `sdf`, `pca`, `stl`, `obj`, `ply`, `3mf`.
+- Single-letter names only for loop counters (`i`, `j`, `k`), caught exceptions (`e`), and file handles (`f`).
+- Mathematical notation (`R`, `t`, `phi`) is allowed only inside a function that implements a cited formula, and the docstring names the source. Public names use words.
+- Domain terms allowed as names: `U` (longitudinal station count), `V` (angular station count), `dR` (radial deviation, scan minus liner), `R` (radius grid).
+- Units are suffixes: `_mm`, `_deg`, `_rad`, `_s`, `_ms`. Example: `cap_radius_mm`, `timeout_s`.
+- Booleans start with `is_`, `has_`, `should_`, or `can_`.
+- Functions are verb phrases (`build_liner`). Classes are nouns (`LinerResult`).
+- Collections are plural nouns (`vertices`). Mappings are `<value>_by_<key>` (`mesh_by_name`).
+- Counts are `<noun>_count`. Indices are `<noun>_index`.
+- Do not encode the type in the name (`points_list`, `config_dict`).
+- Acronyms: fully capitalized in Python class names (`HTTPClient`), treated as words in JS/TS (`HttpClient`).
 
-**`scikit-learn` is now capped at `>=1.4,<2` in `pyproject.toml`** (there is no longer a separate `requirements.txt` — the Docker image installs the `platform` extra instead). The vendored `LR.pkl` was pickled with scikit-learn 1.4.2, and loading it under a newer version emits `InconsistentVersionWarning: ... version 1.4.2 when using version 1.9.0` — confirmed on the hosted deploy. So far this is only a warning, not a failure — generation completes fine — but scikit-learn's own docs are explicit that this is an unsupported/best-effort compatibility path, not a guarantee across arbitrary version gaps. If a future release turns it into a hard error, tighten the cap in `pyproject.toml` (1.9.0 is confirmed working) rather than trying to re-train/re-pickle `LR.pkl` — that model is OpenLimbTT's vendored artifact, not something this repo owns the training pipeline for.
+## Prose
 
-**Ephemeral, ok to lose on restart, no per-user isolation** — deliberate, not a gap to silently "fix": no persistent volume, no database, and every authenticated caller shares one pool of runs. A future move to real persistence or per-user scoping is a product decision, not a bug.
+Applies to READMEs, docs, CLAUDE.md files, comments, docstrings, and commit bodies.
 
-**`RunRegistry.delete()`'s race with an in-flight worker** — `should_cancel()` is only checked *between* cases, so a naive delete (cancel flag + immediate `rmtree`) can have the worker finish its current case and write new files into the directory *after* it was "successfully" deleted, resurrecting a corrupt partial run. Fix: `delete()` sets the cancel flag, then — only if the job is actually `"running"` — blocks (bounded, 15s) on a per-job `threading.Event` the worker sets in a `finally` block when it fully exits, *before* attempting `rmtree`. Best-effort past that timeout (e.g. a single slow `mode="api"` case), not a hard guarantee. If you ever touch this method, re-verify with a rapid create+delete-while-running loop (a handful of iterations is enough to reproduce the race if it regresses) — it's exactly the kind of bug that looks fine on a single manual test and only shows up under load.
+- Terse and direct. Use the fewest words that state the fact.
+- Present tense. Describe current behavior only.
+- Neutral tone. No first person, no addressing the reader, no encouragement.
+- No idioms, metaphors, or figurative language ("source of truth", "under the hood", "out of the box", "first-class", "hexagon").
+- No emphasis: no bold, no italics, no capitals for stress, no exclamation marks. Backticks mark identifiers, paths, and commands only.
+- No filler or intensifiers: "just", "simply", "basically", "actually", "really", "deliberately", "genuinely", "note that", "it's worth noting".
+- No hedging: state the fact or omit it.
+- One fact in one place. Link to it instead of restating it.
+- No measurements that go stale (benchmark timings, line counts). Put them in a script that reproduces them.
+- Prefer lists and tables over paragraphs. Sentences at most 25 words.
+
+### Document roles
+
+- `README.md`: what the component is, how to install it, how to use it.
+- `CLAUDE.md`: commands, rules, and constraints an editor needs before changing code.
+- No changelogs or narrative history in either. Git holds history.
+
+## Code
+
+- Python code passes `ruff check` and `ruff format --check` before every commit. Configuration lives in each package's `pyproject.toml`.
+- Do not suppress a lint rule inline (`# noqa`) without a comment stating why.
+- No dead code, unused parameters, or compatibility shims. Delete them.
+- No speculative abstraction. Add structure when a second real caller exists.
+- One implementation of each behavior. Do not copy code between components to keep them in sync.
+
+## Repository
+
+Public package: synthetic limb scan generator and evaluation harness for paradigm. Overview and usage in `README.md`; contribution steps in `CONTRIBUTING.md`.
+
+```bash
+pip install -e ".[dev,platform]"
+ruff check . && ruff format --check .
+parable run --config examples/basic_run.yaml
+parable viewer --run runs/dev_run
+PARADIGM_BATCH_API_URL=http://localhost:8091 API_INTERNAL_SECRET=dev parable run --config <api-mode config>
+API_INTERNAL_SECRET=dev uvicorn parable.io.api:app --port 8090
+```
+
+Constraints:
+
+- `runners/paradigm_adapter.py` is the only module that calls paradigm, through `paralia_sdk`. No paradigm source is imported. The adapter never raises: transport errors return `failure_stage="adapter"`.
+- `generators/openlimbtt/` holds CC BY-SA 4.0 data. Only `generators/openlimbtt_adapter.py` imports it.
+- `generators/openlimbtt/model.py::reconstruct` converts the meter-scale model to mm. All downstream values assume mm.
+- The clean limb is aligned with `align_mesh_to_world_z`, so ground truth starts at origin (0, 0, 0), axis (0, 0, 1). Only `perturbations/pose.py` changes ground truth. Scoring compares against `origin_after` and `axis_after`.
+- `pipeline.py::run_config` draws six stage seeds per case from one `master_rng` in `CaseSeeds` field order. New stages append a seed; reordering changes every existing run.
+- Perturbations are pure in-memory functions. `pipeline.py` owns all file I/O.
+- The dR baseline is the posed mesh, before defects. It runs only in api mode with `save_intermediates` when any defect report is non-empty. Sweeps cache it by (shape seed, pose seed).
+- Sweep replicates use `seed_index` = replicate slot, so all levels and perturbations share seeds per slot (`sweep_config.py::_seeds_for_slot`).
+- `jobs.py::RunRegistry` holds all queue, progress, cancel, and delete logic for `viewer/server.py` and `io/api.py`. `run_requests.py` holds shared request validation. Neither transport inspects perturbation fields.
+- `RunRegistry.delete` waits up to 15 s for a running job to finish its current case before removing the directory; cancellation is checked between cases only.
+- Output file names, JSON keys, and manifest columns are read by `viewer/static/index.html` and the Paralia Website. Existing run directories must stay readable.
+- `viewer/static/design-system/` is a copy of the Paralia monorepo `design-system/`. `viewer/static/index.html` is copied to the Paralia Website `vendor/parable/viewer/`.
+- `.gitignore` ignores `*.stl`. Vendored data with an ignored extension needs an un-ignore rule; confirm with `git ls-files`.
+- Thresholds in `aggregate.py::DEFAULT_THRESHOLDS` and `EvaluationConfig.dr_tolerance_mm` are assumed values, not clinical tolerances.
+- `RunConfig` defaults `paradigm.sdf_backend` to "pysdf"; `SweepConfig` defaults it to "handrolled".
+- The viewer UMAP chart positions cases by defect severities only. Adding PCA shape coefficients makes anatomy dominate the layout.

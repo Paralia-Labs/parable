@@ -55,6 +55,7 @@ Issues = "https://github.com/Paralia-Labs/parable/issues"
 # on every machine (VTK/PyQt5 are heavy native/GUI dependencies) — isolated so
 # a failed install here doesn't block the working generator.
 openlimbtt-full = ["ampscan"]
+dev = ["pytest", "ruff"]
 
 # Paralia's own hosted deployment (parable/io/api.py, Dockerfile, railway.toml).
 # Not needed to use parable: the hosted API is gated behind a shared secret and
@@ -82,3 +83,19 @@ parable = [
     # they lived here the console script only worked from an editable install.
     "viewer/static/**",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "D", "UP", "B", "ERA", "FIX"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pep8-naming]
+ignore-names = ["U", "V", "R", "dR"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
