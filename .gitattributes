@@ -1,0 +1,23 @@
+* text=auto eol=crlf
+
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.ai binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.stl binary
+*.obj binary
+*.ply binary
+*.3mf binary
+*.pkl binary
+*.npy binary
+*.npz binary
